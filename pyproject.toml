@@ -1,7 +1,7 @@
 [project]
 name = "coral-bay"
 version = "0.1.0"
-description = "Add your description here"
+description = "AI and data transformation of a fictional Caribbean insurer: data platform, risk models, RAG assistant, governance"
 readme = "README.md"
 authors = [
     { name = "Majid Khan", email = "majid_g_khan@outlook.com" }
