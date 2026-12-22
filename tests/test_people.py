@@ -36,6 +36,30 @@ def test_same_seed_gives_same_data():
 def test_customers_are_adults_when_they_join():
     customers = make_customers(new_rng())
     age_at_joining = (
-        pd.to_datetime(customers["customer_since"]) - pd.to_datetime(customers["date_of_birth"])
+        pd.to_datetime(customers["customer_since"])
+        - pd.to_datetime(customers["date_of_birth"])
     ).dt.days / 365.25
     assert age_at_joining.min() >= 18 - 0.01
+
+
+def test_marital_status_values_are_valid():
+    customers = make_customers(new_rng())
+    allowed = {status for _, weights in config.MARITAL_BY_AGE for status in weights}
+    assert set(customers["marital_status"]).issubset(allowed)
+
+
+def test_only_older_customers_are_retired():
+    customers = make_customers(new_rng())
+    retired = customers[customers["occupation"] == "retired"]
+    age_2024 = 2024 - pd.to_datetime(retired["date_of_birth"]).dt.year
+    assert age_2024.min() >= config.RETIRED_FROM_AGE
+
+
+def test_income_bands_are_valid():
+    customers = make_customers(new_rng())
+    assert set(customers["income_band"]).issubset(config.INCOME_BANDS)
+
+
+def test_years_licensed_is_never_negative():
+    customers = make_customers(new_rng())
+    assert customers["years_licensed"].min() >= 0

@@ -43,7 +43,7 @@ erDiagram
 
 **agents:** agent_id, name, branch_region, channel (agent, broker, direct)
 
-**customers:** customer_id, date_of_birth, gender, region, customer_since
+**customers:** customer_id, date_of_birth, gender, marital_status, occupation, income_band (monthly, TT$), years_licensed, region, customer_since
 
 **policies:** policy_id, customer_id, agent_id, line_of_business, start_date, end_date, annual_premium, status (active, lapsed, cancelled)
 

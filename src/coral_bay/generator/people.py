@@ -24,6 +24,31 @@ def add_years(day: date, years: int) -> date:
         return day.replace(year=day.year + years, day=28)
 
 
+def marital_status_for(rng: np.random.Generator, age: int) -> str:
+    """Pick a marital status using the weights for this age group."""
+    for max_age, weights in config.MARITAL_BY_AGE:
+        if age < max_age:
+            return str(weighted_choice(rng, weights, 1)[0])
+    raise ValueError(f"No marital status weights for age {age}")
+
+
+def occupations_for(rng: np.random.Generator, ages: np.ndarray) -> np.ndarray:
+    """Working-age occupations, with most young people students and most older people retired."""
+    n = len(ages)
+    occupation = weighted_choice(rng, config.OCCUPATIONS, n).astype(object)
+    young = (ages < config.STUDENT_UNDER_AGE) & (rng.random(n) < 0.6)
+    older = (ages >= config.RETIRED_FROM_AGE) & (rng.random(n) < 0.7)
+    occupation[young] = "student"
+    occupation[older] = "retired"
+    return occupation
+
+
+def income_band_for(rng: np.random.Generator, occupation: str) -> str:
+    """Pick a monthly income band using the weights for this occupation."""
+    weights = np.array(config.INCOME_BY_OCCUPATION[occupation], dtype=float)
+    return str(rng.choice(config.INCOME_BANDS, p=weights / weights.sum()))
+
+
 def make_agents(rng: np.random.Generator, fake: Faker) -> pd.DataFrame:
     """One row per agent or broker."""
     n = config.N_AGENTS
@@ -58,11 +83,23 @@ def make_customers(rng: np.random.Generator) -> pd.DataFrame:
         for off, dob in zip(since_offsets, dates_of_birth)
     ]
 
+    marital_status = [marital_status_for(rng, int(age)) for age in ages]
+    occupation = occupations_for(rng, ages)
+    income_band = [income_band_for(rng, occ) for occ in occupation]
+
+    # Driving experience: most people get a licence between 17 and 25
+    licence_age = np.clip(17 + rng.exponential(3, size=n), 17, 40).astype(int)
+    years_licensed = np.maximum(ages - licence_age, 0)
+
     return pd.DataFrame(
         {
             "customer_id": [f"CU{i:06d}" for i in range(1, n + 1)],
             "date_of_birth": dates_of_birth,
             "gender": weighted_choice(rng, config.GENDERS, n),
+            "marital_status": marital_status,
+            "occupation": occupation.astype(str),
+            "income_band": income_band,
+            "years_licensed": years_licensed,
             "region": weighted_choice(rng, config.REGIONS, n),
             "customer_since": customer_since,
         }
