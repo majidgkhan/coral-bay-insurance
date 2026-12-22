@@ -1,0 +1,66 @@
+# Coral Bay Insurance: data model
+
+Coral Bay Insurance is a fictional mid-sized insurer in Trinidad. All data is synthetic.
+
+## Scope
+
+| Item | Value |
+| --- | --- |
+| Years | 2024–2026 |
+| New and renewed policies | About 25,000 a year (about 75,000 policy terms) |
+| Lines of business | Motor (80%), home (15%), commercial property (5%) |
+| Regions | Trinidad's 14 regional corporations and municipalities |
+| Renewal rate | About 80% of policies renew each year |
+
+## Tables
+
+| Table | One row = | Primary key | Foreign keys |
+| --- | --- | --- | --- |
+| agents | one agent or broker | agent_id | none |
+| customers | one policyholder | customer_id | none |
+| policies | one policy term | policy_id | customer_id, agent_id |
+| vehicles | one vehicle | vehicle_id | none |
+| policy_vehicles | one vehicle on one policy | policy_id + vehicle_id | policy_id, vehicle_id |
+| properties | one insured building | property_id | policy_id |
+| claims | one claim | claim_id | policy_id, vehicle_id (motor only) |
+| payments | one premium payment | payment_id | policy_id |
+
+## Diagram
+
+```mermaid
+erDiagram
+  AGENTS ||--o{ POLICIES : sells
+  CUSTOMERS ||--o{ POLICIES : holds
+  POLICIES ||--o{ POLICY_VEHICLES : covers
+  VEHICLES ||--o{ POLICY_VEHICLES : "is covered by"
+  POLICIES ||--o| PROPERTIES : insures
+  POLICIES ||--o{ CLAIMS : has
+  VEHICLES ||--o{ CLAIMS : "involved in"
+  POLICIES ||--o{ PAYMENTS : receives
+```
+
+## Columns
+
+**agents:** agent_id, name, branch_region, channel (agent, broker, direct)
+
+**customers:** customer_id, date_of_birth, gender, region, customer_since
+
+**policies:** policy_id, customer_id, agent_id, line_of_business, start_date, end_date, annual_premium, status (active, lapsed, cancelled)
+
+**vehicles:** vehicle_id, make, model, year, value, use (private, commercial)
+
+**policy_vehicles:** policy_id, vehicle_id, sum_insured, premium_share
+
+**properties:** property_id, policy_id, region, construction (concrete, wood, mixed), flood_zone, sum_insured
+
+**claims:** claim_id, policy_id, vehicle_id, loss_date, report_date, cause, amount_claimed, amount_paid, status (open, paid, declined)
+
+**payments:** payment_id, policy_id, payment_date, amount, method (cash, card, bank transfer)
+
+## Patterns built into the data
+
+The data contains a main business problem and some decoys. The analytics and the AI agent must find the real cause without being told what it is. The full answer is kept in a separate file so it can be used to score the analysis.
+
+- A rate change in 2025
+- Seasonal weather effects
+- Unusual claim patterns linked to some agents
