@@ -18,10 +18,10 @@ Coral Bay Insurance is a fictional mid-sized insurer in Trinidad. All data is sy
 | --- | --- | --- | --- |
 | agents | one agent or broker | agent_id | none |
 | customers | one policyholder | customer_id | none |
-| policies | one policy term | policy_id | customer_id, agent_id |
+| policies | one policy term | policy_id | customer_id, agent_id, property_id, renewal_of |
 | vehicles | one vehicle | vehicle_id | customer_id (owner) |
 | policy_vehicles | one vehicle on one policy | policy_id + vehicle_id | policy_id, vehicle_id |
-| properties | one insured building | property_id | policy_id |
+| properties | one insured building | property_id | customer_id (owner) |
 | claims | one claim | claim_id | policy_id, vehicle_id (motor only) |
 | payments | one premium payment | payment_id | policy_id |
 
@@ -33,7 +33,7 @@ erDiagram
   CUSTOMERS ||--o{ POLICIES : holds
   POLICIES ||--o{ POLICY_VEHICLES : covers
   VEHICLES ||--o{ POLICY_VEHICLES : "is covered by"
-  POLICIES ||--o| PROPERTIES : insures
+  PROPERTIES ||--o{ POLICIES : "is insured by"
   POLICIES ||--o{ CLAIMS : has
   VEHICLES ||--o{ CLAIMS : "involved in"
   POLICIES ||--o{ PAYMENTS : receives
@@ -45,13 +45,13 @@ erDiagram
 
 **customers:** customer_id, date_of_birth, gender, marital_status, occupation, income_band (monthly, TT$), years_licensed, region, customer_since
 
-**policies:** policy_id, customer_id, agent_id, line_of_business, start_date, end_date, annual_premium, status (active, lapsed, cancelled)
+**policies:** policy_id, renewal_of (previous term, blank for new business), customer_id, agent_id, line_of_business, property_id (home and commercial only), start_date, end_date, annual_premium, status as at 31 Dec 2026 (active, renewed, lapsed, cancelled)
 
 **vehicles:** vehicle_id, customer_id (owner), make, model, body_type, year, vehicle_value (TT$, as at 2024), usage (private, commercial)
 
 **policy_vehicles:** policy_id, vehicle_id, sum_insured, premium_share
 
-**properties:** property_id, policy_id, region, construction (concrete, wood, mixed), flood_zone, sum_insured
+**properties:** property_id, customer_id (owner), property_type (home, commercial property), region, construction (concrete, mixed, wood), flood_zone (low, medium, high), sum_insured
 
 **claims:** claim_id, policy_id, vehicle_id, loss_date, report_date, cause, amount_claimed, amount_paid, status (open, paid, declined)
 

@@ -111,3 +111,53 @@ MAX_VEHICLE_AGE = 18
 # Chance a vehicle is used commercially, by body type
 COMMERCIAL_SHARE = {"pickup": 0.35, "van": 0.50}
 COMMERCIAL_SHARE_OTHER = 0.03
+
+# --- Policies -----------------------------------------------------------------
+NEW_POLICIES_FIRST_YEAR = 25_000
+NEW_POLICIES_LATER_YEARS = 5_000  # new business on top of renewals
+LINES_OF_BUSINESS = {"motor": 80, "home": 15, "commercial property": 5}
+RENEWAL_RATE = 0.80
+CANCELLATION_RATE = 0.03  # cancelled part-way through the term
+RATE_CUT_DATE = date(2025, 1, 1)
+MOTOR_RATE_CUT = 0.90  # motor rates were cut by 10% from this date
+
+# Motor rating: premium = sum insured x base rate x factors, with a minimum
+MOTOR_BASE_RATE = 0.035
+MOTOR_MIN_PREMIUM = 1_500
+DRIVER_AGE_FACTORS = [
+    (25, 1.60),
+    (30, 1.25),
+    (60, 1.00),
+    (200, 1.10),
+]  # (under age, factor)
+NEW_DRIVER_YEARS = 3
+NEW_DRIVER_FACTOR = 1.30
+COMMERCIAL_USE_FACTOR = 1.30
+MOTOR_REGION_FACTORS = {
+    "Port of Spain": 1.10,
+    "San Juan-Laventille": 1.10,
+    "Chaguanas": 1.05,
+    "Tunapuna-Piarco": 1.05,
+    "Mayaro-Rio Claro": 0.95,
+    "Point Fortin": 0.95,
+}  # regions not listed have a factor of 1.0
+
+# --- Properties ---------------------------------------------------------------
+PROPERTY_VALUE = {
+    "home": (1_500_000, 0.40),
+    "commercial property": (5_000_000, 0.60),
+}  # median, spread
+PROPERTY_RATE = {"home": 0.0030, "commercial property": 0.0040}
+CONSTRUCTION = {"concrete": 70, "mixed": 22, "wood": 8}
+CONSTRUCTION_FACTORS = {"concrete": 1.00, "mixed": 1.20, "wood": 1.50}
+FLOOD_ZONE_BY_REGION = {
+    "Couva-Tabaquite-Talparo": "high",
+    "Chaguanas": "high",
+    "Sangre Grande": "high",
+    "Penal-Debe": "high",
+    "Mayaro-Rio Claro": "medium",
+    "Siparia": "medium",
+    "Princes Town": "medium",
+    "Tunapuna-Piarco": "medium",
+}  # regions not listed are low
+FLOOD_ZONE_FACTORS = {"low": 1.00, "medium": 1.10, "high": 1.25}
