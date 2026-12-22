@@ -1,0 +1,27 @@
+[project]
+name = "coral-bay"
+version = "0.1.0"
+description = "Add your description here"
+readme = "README.md"
+authors = [
+    { name = "Majid Khan", email = "majid_g_khan@outlook.com" }
+]
+requires-python = ">=3.9"
+dependencies = [
+    "duckdb>=1.4.5",
+    "pandas>=2.3.3",
+    "pyarrow>=21.0.0",
+]
+
+[project.scripts]
+coral-bay = "coral_bay:main"
+
+[build-system]
+requires = ["uv_build>=0.14.0,<0.15.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "pytest>=8.4.2",
+    "ruff>=0.17.8",
+]
