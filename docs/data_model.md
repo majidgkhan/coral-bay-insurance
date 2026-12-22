@@ -19,7 +19,7 @@ Coral Bay Insurance is a fictional mid-sized insurer in Trinidad. All data is sy
 | agents | one agent or broker | agent_id | none |
 | customers | one policyholder | customer_id | none |
 | policies | one policy term | policy_id | customer_id, agent_id |
-| vehicles | one vehicle | vehicle_id | none |
+| vehicles | one vehicle | vehicle_id | customer_id (owner) |
 | policy_vehicles | one vehicle on one policy | policy_id + vehicle_id | policy_id, vehicle_id |
 | properties | one insured building | property_id | policy_id |
 | claims | one claim | claim_id | policy_id, vehicle_id (motor only) |
@@ -47,7 +47,7 @@ erDiagram
 
 **policies:** policy_id, customer_id, agent_id, line_of_business, start_date, end_date, annual_premium, status (active, lapsed, cancelled)
 
-**vehicles:** vehicle_id, make, model, year, value, use (private, commercial)
+**vehicles:** vehicle_id, customer_id (owner), make, model, body_type, year, vehicle_value (TT$, as at 2024), usage (private, commercial)
 
 **policy_vehicles:** policy_id, vehicle_id, sum_insured, premium_share
 

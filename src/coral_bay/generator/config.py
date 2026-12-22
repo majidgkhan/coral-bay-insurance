@@ -64,3 +64,50 @@ INCOME_BY_OCCUPATION = {
     "student": [80, 15, 5, 0, 0],
     "retired": [30, 35, 25, 8, 2],
 }
+
+# --- Vehicles ---------------------------------------------------------------
+VALUE_YEAR = 2024  # vehicle values are as at the start of 2024
+
+# How many vehicles a customer owns (0 = home or commercial property only)
+VEHICLES_PER_CUSTOMER = {0: 15, 1: 60, 2: 20, 3: 5}
+
+# make, model, body type, approximate new price in TT$, popularity weight,
+# and whether it is a performance car that young drivers favour
+VEHICLE_MODELS = [
+    ("Toyota", "Corolla", "sedan", 280_000, 14, False),
+    ("Toyota", "Yaris", "hatchback", 200_000, 8, False),
+    ("Toyota", "Hilux", "pickup", 350_000, 7, False),
+    ("Toyota", "RAV4", "SUV", 420_000, 5, False),
+    ("Toyota", "Land Cruiser Prado", "SUV", 650_000, 2, False),
+    ("Nissan", "Tiida", "hatchback", 190_000, 7, False),
+    ("Nissan", "Navara", "pickup", 330_000, 5, False),
+    ("Nissan", "X-Trail", "SUV", 380_000, 4, False),
+    ("Nissan", "NV200", "van", 260_000, 3, False),
+    ("Hyundai", "Elantra", "sedan", 260_000, 5, False),
+    ("Hyundai", "Tucson", "SUV", 400_000, 5, False),
+    ("Kia", "Rio", "hatchback", 190_000, 5, False),
+    ("Kia", "Sportage", "SUV", 390_000, 4, False),
+    ("Honda", "Fit", "hatchback", 190_000, 6, False),
+    ("Honda", "Civic", "sedan", 290_000, 4, False),
+    ("Honda", "CR-V", "SUV", 420_000, 3, False),
+    ("Suzuki", "Swift", "hatchback", 170_000, 5, False),
+    ("Suzuki", "Vitara", "SUV", 280_000, 3, False),
+    ("Mazda", "Mazda3", "sedan", 270_000, 3, False),
+    ("Mazda", "CX-5", "SUV", 400_000, 2, False),
+    ("Mitsubishi", "L200", "pickup", 320_000, 3, False),
+    ("Subaru", "WRX", "sedan", 480_000, 1, True),
+    ("Honda", "Civic Type R", "hatchback", 520_000, 1, True),
+    ("BMW", "X5", "SUV", 950_000, 1, False),
+    ("Mercedes-Benz", "C-Class", "sedan", 700_000, 1, False),
+]
+YOUNG_DRIVER_AGE = 25
+YOUNG_PERFORMANCE_BOOST = (
+    12  # young drivers are this many times likelier to pick a performance car
+)
+
+DEPRECIATION_PER_YEAR = 0.88  # a car keeps 88% of its value each year
+MAX_VEHICLE_AGE = 18
+
+# Chance a vehicle is used commercially, by body type
+COMMERCIAL_SHARE = {"pickup": 0.35, "van": 0.50}
+COMMERCIAL_SHARE_OTHER = 0.03
