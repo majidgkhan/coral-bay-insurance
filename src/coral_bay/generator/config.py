@@ -161,3 +161,68 @@ FLOOD_ZONE_BY_REGION = {
     "Tunapuna-Piarco": "medium",
 }  # regions not listed are low
 FLOOD_ZONE_FACTORS = {"low": 1.00, "medium": 1.10, "high": 1.25}
+
+# --- Planted story: who the 2025 rate cut attracted ---------------------------
+SEGMENT_REGIONS = ["Chaguanas", "San Juan-Laventille", "Tunapuna-Piarco"]
+SEGMENT_MAX_AGE = 25  # drivers under this age
+SEGMENT_MIN_VALUE = 250_000  # vehicles worth more than this (TT$)
+YOUNG_INFLUX = {2025: 800, 2026: 200}  # young drivers who joined after the cut
+INFLUX_MODELS = [
+    "WRX",
+    "Civic Type R",
+    "C-Class",
+    "X5",
+    "Land Cruiser Prado",
+    "RAV4",
+    "CR-V",
+]
+
+# --- Claims -------------------------------------------------------------------
+TARGET_LOSS_RATIO = {
+    "motor": 0.58,
+    "home": 0.30,
+    "commercial property": 0.35,
+}  # before floods
+SEGMENT_RISK_MULTIPLIER = 3.0  # true cost of the risky group versus what it is charged
+CLAIM_FREQUENCY = {
+    "motor": 0.16,
+    "home": 0.05,
+    "commercial property": 0.08,
+}  # per policy year
+SEGMENT_FREQUENCY_MULTIPLIER = 2.5
+CLAIM_CAUSES = {
+    "motor": {"collision": (78, 1.0), "theft": (7, 2.5), "windscreen": (15, 0.15)},
+    "home": {"fire": (25, 2.0), "storm": (45, 0.7), "burglary": (30, 0.6)},
+    "commercial property": {
+        "fire": (35, 1.8),
+        "storm": (40, 0.7),
+        "burglary": (25, 0.6),
+    },
+}  # cause: (share of claims, size relative to average)
+SEVERITY_SPREAD = 0.8
+
+# Decoy 1: floods every June to November, worst in flood-zone areas
+FLOOD_MONTHS = range(6, 12)
+FLOOD_FREQUENCY = {
+    "low": 0.004,
+    "medium": 0.015,
+    "high": 0.04,
+}  # per policy year in season
+FLOOD_SEVERITY = {
+    "motor": 0.25,
+    "home": 0.06,
+    "commercial property": 0.04,
+}  # share of sum insured
+
+# Decoy 2: a small fraud ring through two agents
+FRAUD_AGENTS = ["AG0017", "AG0044"]
+FRAUD_RATE = 0.06  # share of their motor terms with a staged claim
+FRAUD_AMOUNTS = [15_000, 20_000, 25_000, 30_000, 40_000, 50_000]
+
+DECLINE_RATE = 0.05
+OPEN_WITHIN_DAYS = 60  # claims reported this close to the cut-off are still open
+
+# --- Payments -----------------------------------------------------------------
+PAYMENT_PLANS = {"annual": 60, "monthly": 40}
+PAYMENT_METHODS = {"cash": 25, "card": 40, "bank transfer": 35}
+LATE_PAYMENT_RATE = 0.08

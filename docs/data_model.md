@@ -7,7 +7,7 @@ Coral Bay Insurance is a fictional mid-sized insurer in Trinidad. All data is sy
 | Item | Value |
 | --- | --- |
 | Years | 2024–2026 |
-| New and renewed policies | About 25,000 a year (about 75,000 policy terms) |
+| New and renewed policies | About 25,000 a year. The first terms start in 2023, so a full book is in force on 1 January 2024 (about 97,000 terms in total) |
 | Lines of business | Motor (80%), home (15%), commercial property (5%) |
 | Regions | Trinidad's 14 regional corporations and municipalities |
 | Renewal rate | About 80% of policies renew each year |
@@ -53,9 +53,9 @@ erDiagram
 
 **properties:** property_id, customer_id (owner), property_type (home, commercial property), region, construction (concrete, mixed, wood), flood_zone (low, medium, high), sum_insured
 
-**claims:** claim_id, policy_id, vehicle_id, loss_date, report_date, cause, amount_claimed, amount_paid, status (open, paid, declined)
+**claims:** claim_id, policy_id, vehicle_id (motor only), loss_date, report_date, cause (collision, theft, windscreen, fire, storm, burglary, flood), amount_claimed, amount_paid (blank while open), status as at 31 Dec 2026 (open, paid, declined). Only losses from 1 January 2024 are included.
 
-**payments:** payment_id, policy_id, payment_date, amount, method (cash, card, bank transfer)
+**payments:** payment_id, policy_id, payment_date, amount, method (cash, card, bank transfer). Annual plans pay once; monthly plans pay 12 times. Only payments from 1 January 2024 are included.
 
 ## Patterns built into the data
 

@@ -55,14 +55,19 @@ def motor_premium(
     return np.round(np.maximum(premium, config.MOTOR_MIN_PREMIUM), 2)
 
 
-def make_terms(rng: np.random.Generator, customers, vehicles, agents) -> pd.DataFrame:
+def make_terms(
+    rng: np.random.Generator, customers, vehicles, agents, priority_ids=frozenset()
+) -> pd.DataFrame:
     """Build policy terms year by year: renewals of last year's terms plus new business."""
     owners = vehicles["customer_id"].unique()
     everyone = customers["customer_id"].to_numpy()
+    since = customers.set_index("customer_id")["customer_since"]
+    since_year = pd.to_datetime(since).dt.year
     terms = []
     previous = pd.DataFrame()
 
-    for year in range(config.START_DATE.year, config.END_DATE.year + 1):
+    # Start a year early so a full book of policies is already in force on 1 January 2024
+    for year in range(config.START_DATE.year - 1, config.END_DATE.year + 1):
         # Renewals: most uncancelled terms from last year renew on their end date
         if len(previous):
             keep = (previous["status"] != "cancelled") & (
@@ -98,7 +103,20 @@ def make_terms(rng: np.random.Generator, customers, vehicles, agents) -> pd.Data
                     renewals["line_of_business"] == line, "customer_id"
                 ]
                 pool = np.setdiff1d(pool, holding.to_numpy())
-            chosen = rng.choice(pool, size=min(n, len(pool)), replace=False)
+            # Only customers who have joined by this year can buy a policy
+            pool = pool[since_year.loc[pool].to_numpy() <= year]
+            # New customers in the priority group buy motor cover the year they join
+            must = np.array([], dtype=object)
+            if line == "motor":
+                joined_now = since_year.loc[pool].to_numpy() == year
+                must = pool[joined_now & np.isin(pool, list(priority_ids))]
+                pool = np.setdiff1d(pool, must)
+            others = rng.choice(
+                pool, size=min(max(n - len(must), 0), len(pool)), replace=False
+            )
+            chosen = np.concatenate([must, others])
+            starts = random_dates(rng, year, len(chosen))
+            starts = [max(d, since.loc[c]) for d, c in zip(starts, chosen)]
             new_parts.append(
                 pd.DataFrame(
                     {
@@ -108,7 +126,7 @@ def make_terms(rng: np.random.Generator, customers, vehicles, agents) -> pd.Data
                             agents["agent_id"].to_numpy(), size=len(chosen)
                         ),
                         "line_of_business": line,
-                        "start_date": random_dates(rng, year, len(chosen)),
+                        "start_date": starts,
                     }
                 )
             )
@@ -190,9 +208,9 @@ def make_properties(
     )
 
 
-def make_policies(rng, customers, vehicles, agents):
+def make_policies(rng, customers, vehicles, agents, priority_ids=frozenset()):
     """Return policies, policy_vehicles and properties."""
-    policies = make_terms(rng, customers, vehicles, agents)
+    policies = make_terms(rng, customers, vehicles, agents, priority_ids)
     properties = make_properties(rng, policies, customers)
 
     # Link property policies to their building
@@ -213,8 +231,7 @@ def make_policies(rng, customers, vehicles, agents):
     )
     start = pd.to_datetime(pv["start_date"])
     pv["sum_insured"] = np.round(
-        pv["vehicle_value"]
-        * config.DEPRECIATION_PER_YEAR ** (start.dt.year - config.VALUE_YEAR),
+        pv["vehicle_value"] * 1.0,  # values held flat: owners replace cars over time
         -3,
     )
     driver_age = (
