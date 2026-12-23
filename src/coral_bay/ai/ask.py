@@ -13,6 +13,7 @@ import re
 import time
 from pathlib import Path
 
+import duckdb
 import pandas as pd
 
 from coral_bay.ai.guardrails import safe_run
@@ -93,10 +94,22 @@ def ask(question: str, provider: str | None = None) -> tuple[str, pd.DataFrame]:
 
     The SQL only ever runs through safe_run: checked, row-limited, run on a
     locked-down connection and masked. A broken rule raises GuardrailError.
+    If the database rejects the SQL, the model gets one retry with the error.
     """
-    reply = complete(build_system_prompt(), question, provider)
-    sql = extract_sql(reply)
-    return sql, safe_run(sql)
+    system = build_system_prompt()
+    sql = extract_sql(complete(system, question, provider))
+    try:
+        return sql, safe_run(sql)
+    except duckdb.Error as error:
+        # The database rejected the SQL (a misspelt table or column, a type mistake).
+        # Give the model one chance to fix it, showing it the exact error.
+        # Guardrail refusals are NOT retried: the model shouldn't get to probe the rules.
+        retry = (
+            f"{question}\n\nYour previous SQL:\n{sql}\n\nfailed with this error:\n"
+            f"{str(error).splitlines()[0]}\n\nReply with corrected SQL only."
+        )
+        sql = extract_sql(complete(system, retry, provider))
+        return sql, safe_run(sql)
 
 
 def main() -> None:
