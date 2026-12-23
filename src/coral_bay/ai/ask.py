@@ -15,6 +15,7 @@ from pathlib import Path
 
 import pandas as pd
 
+from coral_bay.ai.guardrails import safe_run
 from coral_bay.ai.llm import available_providers, complete, model_for
 from coral_bay.app.queries import run
 
@@ -28,7 +29,7 @@ Rules:
 - When the question involves a metric defined below, use its formula and follow its notes exactly.
 - When filtering a text column, use one of its listed values exactly as written (case matters).
 - Round money to 2 decimals and ratios to 4.
-- Add LIMIT 1000 unless the result is already aggregated to a few rows.
+- Results are capped at 1000 rows, so aggregate rather than listing raw records.
 
 Gold tables and columns:
 {schema}
@@ -87,19 +88,15 @@ def extract_sql(reply: str) -> str:
     return sql.strip().rstrip(";").strip()
 
 
-def looks_like_select(sql: str) -> bool:
-    """First, simple check. Proper guardrails with tests are the next subtask."""
-    return re.match(r"^\s*(select|with)\b", sql, re.IGNORECASE) is not None and ";" not in sql
-
-
 def ask(question: str, provider: str | None = None) -> tuple[str, pd.DataFrame]:
-    """Return the SQL the LLM wrote and the rows it produced."""
+    """Return the SQL the LLM wrote and the rows it produced.
+
+    The SQL only ever runs through safe_run: checked, row-limited, run on a
+    locked-down connection and masked. A broken rule raises GuardrailError.
+    """
     reply = complete(build_system_prompt(), question, provider)
     sql = extract_sql(reply)
-    if not looks_like_select(sql):
-        raise ValueError(f"Refused: not a single SELECT statement:\n{sql}")
-    # run() opens the warehouse read-only, so even a missed write would fail here
-    return sql, run(sql)
+    return sql, safe_run(sql)
 
 
 def main() -> None:
