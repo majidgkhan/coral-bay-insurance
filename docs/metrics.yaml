@@ -1,3 +1,8 @@
+data_window:
+  years: 2024 to 2026
+  rule: Report only these years. Policies on cover in late 2023 or into 2027 have exposure
+    and premium but no claims were recorded, so those years would show false zeros.
+
 metrics:
   - name: loss_ratio
     description: Incurred claims as a share of earned premium.

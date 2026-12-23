@@ -9,7 +9,13 @@ e.g. GROQ_MODEL=... in .env instead of editing this file.
 import os
 
 from dotenv import load_dotenv
-from openai import OpenAI
+from openai import (
+    APIConnectionError,
+    APITimeoutError,
+    InternalServerError,
+    OpenAI,
+    RateLimitError,
+)
 
 load_dotenv()
 
@@ -48,8 +54,22 @@ def model_for(provider: str) -> str:
     return os.environ.get(f"{provider.upper()}_MODEL", default_model)
 
 
+def fallback_models(provider: str) -> list[str]:
+    """Models to try, in order: the main one, then any in e.g. GEMINI_FALLBACK_MODELS=a,b."""
+    extra = os.environ.get(f"{provider.upper()}_FALLBACK_MODELS", "")
+    return [model_for(provider)] + [m.strip() for m in extra.split(",") if m.strip()]
+
+
+# Errors that mean "busy or down, try another model", not "your request is wrong"
+BUSY_ERRORS = (InternalServerError, RateLimitError, APITimeoutError, APIConnectionError)
+
+
 def complete(system: str, user: str, provider: str | None = None) -> str:
-    """Send one system + user message and return the model's text reply."""
+    """Send one system + user message and return the model's text reply.
+
+    If a model is overloaded (503), rate-limited (429) or times out, the next
+    fallback model is tried. Any other error (bad key, bad request) stops at once.
+    """
     provider = provider or os.environ.get("LLM_PROVIDER", "groq")
     if provider not in PROVIDERS:
         raise ValueError(f"Unknown provider {provider!r}; choose from {list(PROVIDERS)}")
@@ -58,9 +78,22 @@ def complete(system: str, user: str, provider: str | None = None) -> str:
     if not api_key:
         raise RuntimeError(f"{key_name} is not set in .env")
 
-    client = OpenAI(base_url=base_url, api_key=api_key, timeout=60, max_retries=2)
+    # One quick retry per model; the fallback list does the rest
+    client = OpenAI(base_url=base_url, api_key=api_key, timeout=30, max_retries=1)
+    models = fallback_models(provider)
+    for i, model in enumerate(models):
+        try:
+            return _ask_model(client, provider, model, system, user)
+        except BUSY_ERRORS as error:
+            if i == len(models) - 1:
+                raise
+            print(f"  {model} busy ({type(error).__name__}); trying {models[i + 1]}")
+    raise RuntimeError("no models configured")  # unreachable: the list always has one
+
+
+def _ask_model(client: OpenAI, provider: str, model: str, system: str, user: str) -> str:
     raw = client.chat.completions.with_raw_response.create(
-        model=model_for(provider),
+        model=model,
         temperature=0,  # same question, same SQL: makes testing possible
         messages=[
             {"role": "system", "content": system},

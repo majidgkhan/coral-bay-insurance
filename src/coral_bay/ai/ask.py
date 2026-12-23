@@ -26,6 +26,7 @@ Rules:
 - Reply with exactly one SELECT statement (a WITH ... SELECT is fine). No explanation, no markdown.
 - Use only the gold tables and views listed below, always written with the gold. prefix.
 - When the question involves a metric defined below, use its formula and follow its notes exactly.
+- When filtering a text column, use one of its listed values exactly as written (case matters).
 - Round money to 2 decimals and ratios to 4.
 - Add LIMIT 1000 unless the result is already aggregated to a few rows.
 
@@ -37,17 +38,42 @@ Metric definitions:
 """
 
 
-def gold_schema() -> str:
-    """Every gold table and view with its columns, read live from the warehouse."""
+MAX_LISTED_VALUES = 15  # list a text column's values only if it has this many or fewer
+
+
+def category_values(table: str, column: str) -> list[str] | None:
+    """The distinct values of a low-cardinality text column, e.g. line_of_business.
+
+    Without these the model guesses spellings ('Motor' vs 'motor') and a WHERE
+    filter silently returns nothing. IDs and names have too many values to list.
+    """
     df = run(
-        """SELECT table_name,
-                  string_agg(column_name || ' ' || data_type, ', ' ORDER BY ordinal_position) AS cols
+        f'SELECT DISTINCT "{column}" AS v FROM gold."{table}" '
+        f'WHERE "{column}" IS NOT NULL ORDER BY 1 LIMIT {MAX_LISTED_VALUES + 1}'
+    )
+    values = [str(v) for v in df["v"]]
+    return values if len(values) <= MAX_LISTED_VALUES else None
+
+
+def gold_schema() -> str:
+    """Every gold table and view with its columns, read live from the warehouse,
+    plus the exact values of each categorical text column."""
+    cols = run(
+        """SELECT table_name, column_name, data_type
            FROM information_schema.columns
            WHERE table_schema = 'gold'
-           GROUP BY table_name
-           ORDER BY table_name"""
+           ORDER BY table_name, ordinal_position"""
     )
-    return "\n".join(f"gold.{t}({c})" for t, c in zip(df["table_name"], df["cols"]))
+    lines = []
+    for table, group in cols.groupby("table_name", sort=True):
+        parts = []
+        for column, dtype in zip(group["column_name"], group["data_type"]):
+            part = f"{column} {dtype}"
+            if dtype == "VARCHAR" and (values := category_values(table, column)):
+                part += " [values: " + ", ".join(f"'{v}'" for v in values) + "]"
+            parts.append(part)
+        lines.append(f"gold.{table}({', '.join(parts)})")
+    return "\n".join(lines)
 
 
 def build_system_prompt() -> str:
