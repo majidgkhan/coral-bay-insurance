@@ -1,0 +1,49 @@
+metrics:
+  - name: loss_ratio
+    description: Incurred claims as a share of earned premium.
+    formula: SUM(fact_claims.incurred) / SUM(fact_premiums.earned_premium)
+    tables: [fact_claims, fact_premiums]
+    grain: line_of_business, year (join fact_claims.loss_year = fact_premiums.year)
+    unit: ratio (0.78 = 78%)
+    notes: Aggregate each table separately, then join. Joining the facts row by row first double-counts. Use the view gold.loss_ratio_by_line_year when it fits.
+
+  - name: earned_premium
+    description: Premium earned in the period, pro-rated by days on cover.
+    formula: SUM(fact_premiums.earned_premium)
+    tables: [fact_premiums]
+    grain: line_of_business, year
+    unit: TT$
+    notes: Not annual_premium from dim_policy. A policy written in July earns about half its premium that year.
+
+  - name: claim_frequency
+    description: Claims per year of exposure.
+    formula: COUNT(fact_claims.claim_id) / SUM(fact_premiums.earned_exposure)
+    tables: [fact_claims, fact_premiums]
+    grain: line_of_business, year (join fact_claims.loss_year = fact_premiums.year)
+    unit: claims per exposure year (0.12 = 12 claims per 100 policy-years)
+    notes: Aggregate each table separately, then join. Divide by exposure, not by a count of policies.
+
+  - name: average_severity
+    description: Average incurred cost per claim.
+    formula: SUM(fact_claims.incurred) / COUNT(fact_claims.claim_id)
+    tables: [fact_claims]
+    grain: line_of_business, loss_year
+    unit: TT$ per claim
+    notes: Includes open claims at the amount claimed, as incurred already does.
+
+  - name: report_lag
+    description: Average days between the loss and the claim being reported.
+    formula: AVG(fact_claims.report_lag_days)
+    tables: [fact_claims]
+    unit: days
+    grain: line_of_business, loss_year, agent_id
+    notes: Very short lags soon after a policy starts can signal fraud; compare with days_since_policy_start.
+
+
+  - name: new_business_share
+    description: Share of policies that are new business rather than renewals.
+    formula: AVG(CASE WHEN dim_policy.is_new_business THEN 1.0 ELSE 0.0 END)
+    tables: [dim_policy]
+    grain: line_of_business, year(start_date)
+    unit: ratio (0.35 = 35%)
+    notes: is_new_business is true when renewal_of is NULL. Group by the year the policy started.
