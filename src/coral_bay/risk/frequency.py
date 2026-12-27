@@ -18,6 +18,10 @@ VALUE_BANDS = [0, 100_000, 200_000, 300_000, 400_000, float("inf")]
 FORMULA = "claims ~ C(age_band) + C(value_band) + C(region) + C(usage)"
 # "*" instead of "+": the effect of age may now be different for each car value band
 INTERACTION_FORMULA = "claims ~ C(age_band) * C(value_band) + C(region) + C(usage)"
+# One extra effect for young drivers with expensive cars in three regions (see add_risk_group)
+RISK_GROUP_FORMULA = FORMULA + " + risk_group"
+# These had the highest actual vs expected claims for that kind of driver, in 2024 as in 2026
+RISK_REGIONS = ["Tunapuna-Piarco", "San Juan-Laventille", "Chaguanas"]
 
 # One row = one insured vehicle, on one policy, in one calendar year.
 # Claims are counted first and joined second, so vehicles with no claims are kept as 0.
@@ -53,8 +57,17 @@ def add_bands(df: pd.DataFrame) -> pd.DataFrame:
     )
 
 
+def add_risk_group(df: pd.DataFrame) -> pd.DataFrame:
+    """Mark (1 or 0) drivers under 25 with cars worth 300,000+ in the three risk regions."""
+    young = df["driver_age"] < 25
+    expensive = df["sum_insured"] >= 300_000
+    return df.assign(
+        risk_group=(young & expensive & df["region"].isin(RISK_REGIONS)).astype(int)
+    )
+
+
 def load_table() -> pd.DataFrame:
-    return add_bands(run(TABLE_SQL))
+    return add_risk_group(add_bands(run(TABLE_SQL)))
 
 
 def fit_glm(train: pd.DataFrame, formula: str = FORMULA):

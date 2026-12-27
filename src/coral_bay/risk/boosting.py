@@ -12,6 +12,7 @@ import pandas as pd
 
 from coral_bay.risk.frequency import (
     INTERACTION_FORMULA,
+    RISK_GROUP_FORMULA,
     TEST_YEAR,
     actual_vs_expected,
     fit_glm,
@@ -134,48 +135,37 @@ def main() -> None:
         f"Chosen on {VALIDATION_YEAR}: {settings}, {rounds} trees (error {error:.4f})"
     )
 
-    test = test.assign(
-        glm=predict(fit_glm(history), test),
-        glm_interaction=predict(fit_glm(history, INTERACTION_FORMULA), test),
-        lightgbm=fit_boosted(history, settings, rounds).predict(test),
-    )
-    flat = average_rate(history) * test["exposure"]
+    expected = {
+        "Same rate for everyone": average_rate(history) * test["exposure"],
+        "GLM": predict(fit_glm(history), test),
+        "GLM + age x car value": predict(fit_glm(history, INTERACTION_FORMULA), test),
+        "GLM + risk group": predict(fit_glm(history, RISK_GROUP_FORMULA), test),
+        "LightGBM": fit_boosted(history, settings, rounds).predict(test),
+    }
 
-    print(f"\nError on {TEST_YEAR} (lower is better)")
-    print(f"  Same rate for everyone: {poisson_deviance(test['claims'], flat):.5f}")
-    print(
-        f"  GLM:                    {poisson_deviance(test['claims'], test['glm']):.5f}"
-    )
-    print(
-        f"  GLM + age x car value:  {poisson_deviance(test['claims'], test['glm_interaction']):.5f}"
-    )
-    print(
-        f"  LightGBM:               {poisson_deviance(test['claims'], test['lightgbm']):.5f}"
-    )
+    in_group = test["risk_group"] == 1
+    actual = test.loc[in_group, "claims"].sum()
+    print(f"\n{TEST_YEAR} results: error (lower is better), and expected claims")
+    print(f"for the risk group, which really had {actual} claims")
+    for name, values in expected.items():
+        error = poisson_deviance(test["claims"], values)
+        print(f"  {name:<24}{error:.5f}  {values[in_group.to_numpy()].sum():>5.0f}")
 
-    for name in ["glm", "glm_interaction", "lightgbm"]:
+    for name in list(expected)[1:]:
         print(f"\nLift table: {name}")
-        print(lift_table(test, test[name]).round(3).to_string(index=False))
+        print(lift_table(test, expected[name]).round(3).to_string(index=False))
 
+    # The groups the plain GLM underestimates most, with every model's actual / expected ratio
     keys = ["age_band", "value_band", "region"]
-    groups = actual_vs_expected(test.assign(expected=test["glm"]), keys)
-    boosted = actual_vs_expected(test.assign(expected=test["lightgbm"]), keys)
-    groups = groups.rename(columns={"expected": "glm", "ratio": "glm_ratio"})
-    groups = groups.assign(
-        lightgbm=boosted["expected"], lightgbm_ratio=boosted["ratio"]
-    )
-    worst = groups[groups["exposure"] >= 30].nlargest(10, "glm_ratio")
-    print("\nGroups the GLM underestimates most: does LightGBM do better?")
+    groups = None
+    for name in list(expected)[1:]:
+        one = actual_vs_expected(test.assign(expected=expected[name]), keys)
+        if groups is None:
+            groups = one[[*keys, "exposure", "claims"]]
+        groups = groups.assign(**{name: one["ratio"]})
+    worst = groups[groups["exposure"] >= 30].nlargest(10, "GLM")
+    print("\nGroups the GLM underestimates most: actual / expected claims, by model")
     print(worst.round(2).to_string(index=False))
-
-    young = test[(test["driver_age"] < 25) & (test["sum_insured"] >= 300_000)]
-    print("\nAll drivers under 25 with cars worth 300,000 or more")
-    print(
-        f"  Actual claims {young['claims'].sum()}, "
-        f"GLM {young['glm'].sum():.0f}, "
-        f"GLM + age x car value {young['glm_interaction'].sum():.0f}, "
-        f"LightGBM {young['lightgbm'].sum():.0f}"
-    )
 
 
 if __name__ == "__main__":

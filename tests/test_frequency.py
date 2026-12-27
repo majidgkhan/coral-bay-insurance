@@ -3,8 +3,10 @@ import pandas as pd
 import pytest
 
 from coral_bay.risk.frequency import (
+    RISK_GROUP_FORMULA,
     actual_vs_expected,
     add_bands,
+    add_risk_group,
     fit_glm,
     poisson_deviance,
     predict,
@@ -59,3 +61,24 @@ def test_actual_vs_expected_ratio():
         {"g": ["a", "a"], "exposure": [1, 1], "claims": [2, 1], "expected": [1, 1]}
     )
     assert actual_vs_expected(df, ["g"])["ratio"].iloc[0] == 1.5
+
+
+def test_risk_group_needs_all_three_conditions():
+    df = pd.DataFrame(
+        {
+            "driver_age": [24, 25, 24, 24],
+            "sum_insured": [300_000.0, 300_000.0, 299_999.0, 300_000.0],
+            "region": ["Chaguanas", "Chaguanas", "Chaguanas", "Arima"],
+        }
+    )
+    assert list(add_risk_group(df)["risk_group"]) == [1, 0, 0, 0]
+
+
+def test_risk_group_effect_is_recovered():
+    df = add_risk_group(sample())
+    extra = np.where(df["risk_group"] == 1, 3.0, 1.0)  # plant a tripled claim rate
+    base = np.where(df["driver_age"] < 25, 0.30, 0.10)
+    rng = np.random.default_rng(2)
+    df["claims"] = rng.poisson(base * extra * df["exposure"])
+    model = fit_glm(df, RISK_GROUP_FORMULA)
+    assert np.exp(model.params["risk_group"]) == pytest.approx(3.0, rel=0.1)
