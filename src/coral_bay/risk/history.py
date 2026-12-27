@@ -49,3 +49,21 @@ def summarise(rows: pd.DataFrame) -> pd.DataFrame:
 
 def risk_group_history() -> pd.DataFrame:
     return summarise(run(HISTORY_SQL))
+
+
+def cause_rates(claims: pd.DataFrame, vehicles: pd.DataFrame) -> pd.DataFrame:
+    """Claims per 100 vehicle-years by cause: the risk group against similar drivers.
+
+    Similar drivers are also under 25 with cars worth 300,000+, but in other regions.
+    """
+
+    def similar(df: pd.DataFrame) -> pd.DataFrame:
+        return df[(df["driver_age"] < 25) & (df["sum_insured"] >= 300_000)]
+
+    exposure = similar(vehicles).groupby("risk_group")["exposure"].sum()
+    counts = (
+        similar(claims).groupby(["cause", "risk_group"]).size().unstack(fill_value=0)
+    )
+    rates = (100 * counts / exposure).reindex(columns=[1, 0])
+    rates = rates.sort_values(1, ascending=False).reset_index()
+    return rates.rename(columns={1: "risk_group", 0: "similar_drivers"})

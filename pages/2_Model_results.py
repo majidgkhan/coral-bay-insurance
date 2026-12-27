@@ -10,11 +10,16 @@ from coral_bay.risk.boosting import (
     worst_groups,
 )
 from coral_bay.risk.frequency import RISK_REGIONS, TEST_YEAR, load_table
-from coral_bay.risk.history import risk_group_history
-from coral_bay.risk.severity import load_claims, load_vehicles, price_check
+from coral_bay.risk.history import cause_rates, risk_group_history
+from coral_bay.risk.severity import (
+    load_claims,
+    load_vehicles,
+    price_check,
+    severity_check,
+)
 
 st.set_page_config(page_title="Model results", layout="wide")
-st.title("Model results: motor claim frequency")
+st.title("Model results: motor claims")
 st.caption(
     f"Models learn from the years before {TEST_YEAR} and are scored on {TEST_YEAR}. "
     "All data is synthetic."
@@ -32,8 +37,14 @@ def results():
     table = load_table()
     if not {TEST_YEAR - 2, TEST_YEAR - 1, TEST_YEAR} <= set(table["year"]):
         return None  # two years to learn from and one to test on are needed
-    prices = price_check(load_claims(), load_vehicles())
-    return *compare_models(table), risk_group_history(), prices
+    claims, vehicles = load_claims(), load_vehicles()
+    return (
+        *compare_models(table),
+        risk_group_history(),
+        cause_rates(claims, vehicles),
+        severity_check(claims),
+        price_check(claims, vehicles),
+    )
 
 
 found = results()
@@ -43,7 +54,7 @@ if found is None:
     )
     st.stop()
 
-test, expected, chosen, history, prices = found
+test, expected, chosen, history, causes, (cost_errors, costs), prices = found
 summary = model_summary(test, expected)
 actual = int(test.loc[test["risk_group"] == 1, "claims"].sum())
 claims_for = summary.set_index("model")["risk_group_claims"]
@@ -142,6 +153,68 @@ st.dataframe(
         ),
     },
     alt="Size and claim rate of the risk group in each year",
+)
+
+st.markdown("**What kind of claims do they have?**")
+st.caption(
+    f"Claims per 100 vehicle-years, {TEST_YEAR - 2} to {TEST_YEAR}. Both groups are under 25 "
+    "with cars worth TT\\$300,000 or more, but in different regions."
+)
+cause_data = causes.assign(cause=causes["cause"].str.capitalize()).round(1)
+cause_data = cause_data.rename(
+    columns={
+        "risk_group": "Risk group",
+        "similar_drivers": "Similar drivers, other regions",
+    }
+)
+biggest = cause_data.iloc[0]
+st.echarts_chart(
+    {
+        "legend": {"top": 0},
+        "tooltip": {"trigger": "axis", "valueFormatter": "%.1f"},
+        "grid": {"left": 8, "right": 8, "top": 40, "bottom": 8},
+        "dataset": {"source": cause_data},
+        "xAxis": {"type": "category"},
+        "yAxis": {"type": "value"},
+        "series": [
+            {
+                "type": "bar",
+                "name": name,
+                "encode": {"x": "cause", "y": name},
+                "label": {"show": True, "position": "top"},
+            }
+            for name in ["Risk group", "Similar drivers, other regions"]
+        ],
+    },
+    height=320,
+    key="causes",
+    alt=f"{biggest['cause']} is the most common claim in the risk group: "
+    f"{biggest['Risk group']} per 100 vehicle-years, against "
+    f"{biggest['Similar drivers, other regions']} for similar drivers in other regions",
+)
+
+# --- The cost of a claim ---
+st.subheader("How much does a claim cost?")
+error_before, error_after = cost_errors.values()
+st.caption(
+    f"Average cost per claim in {TEST_YEAR}, leaving out declined claims. The severity "
+    f"model's error is {error_after:.2f}, against {error_before:.2f} when every claim is "
+    "given the same cost (lower is better)."
+)
+st.dataframe(
+    costs.assign(
+        who=costs["risk_group"].map({1: "Risk group", 0: "All other motor"})
+    ).sort_values("risk_group", ascending=False)[
+        ["who", "claims", "actual", "expected"]
+    ],
+    hide_index=True,
+    column_config={
+        "who": "Group",
+        "claims": st.column_config.NumberColumn("Claims with a cost", format="%,d"),
+        "actual": st.column_config.NumberColumn("Actual (TT$)", format="%,.0f"),
+        "expected": st.column_config.NumberColumn("Expected (TT$)", format="%,.0f"),
+    },
+    alt="Actual and expected average cost per claim, for the risk group and all other motor",
 )
 
 # --- The price ---

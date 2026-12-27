@@ -30,7 +30,7 @@ SEVERITY_FORMULA = (
 
 # One row = one claim, with the details of the car and driver at the time
 CLAIMS_SQL = """
-SELECT k.loss_year AS year, k.status,
+SELECT k.loss_year AS year, k.status, k.cause,
        CAST(k.incurred AS DOUBLE) AS incurred,
        f.driver_age_at_start AS driver_age,
        CAST(f.sum_insured AS DOUBLE) AS sum_insured,
@@ -98,6 +98,30 @@ def cost_table(vehicles: pd.DataFrame) -> pd.DataFrame:
     )
 
 
+def severity_check(claims: pd.DataFrame) -> tuple[dict, pd.DataFrame]:
+    """Learn from the earlier years, then compare cost per claim in the test year.
+
+    Returns each model's error, and the average actual and expected cost for the
+    risk group (1) and everyone else (0). Declined claims, which cost 0, are left out.
+    """
+    past = claims[claims["year"] < TEST_YEAR]
+    test = claims[(claims["year"] == TEST_YEAR) & (claims["incurred"] > 0)]
+    average = past.loc[past["incurred"] > 0, "incurred"].mean()
+    test = test.assign(expected=fit_severity(past).predict(test))
+    errors = {
+        "Same cost for every claim": gamma_deviance(
+            test["incurred"], np.full(len(test), average)
+        ),
+        "Severity GLM": gamma_deviance(test["incurred"], test["expected"]),
+    }
+    costs = test.groupby("risk_group", as_index=False).agg(
+        claims=("incurred", "size"),
+        actual=("incurred", "mean"),
+        expected=("expected", "mean"),
+    )
+    return errors, costs
+
+
 def price_check(claims: pd.DataFrame, vehicles: pd.DataFrame) -> pd.DataFrame:
     """Learn from the earlier years, then compare cost and premium in the test year."""
     past_claims = claims[claims["year"] < TEST_YEAR]
@@ -113,19 +137,12 @@ def price_check(claims: pd.DataFrame, vehicles: pd.DataFrame) -> pd.DataFrame:
 
 def main() -> None:
     claims, vehicles = load_claims(), load_vehicles()
-    past_claims = claims[claims["year"] < TEST_YEAR]
-    severity = fit_severity(past_claims)
-
-    test = claims[(claims["year"] == TEST_YEAR) & (claims["incurred"] > 0)]
-    average = past_claims.loc[past_claims["incurred"] > 0, "incurred"].mean()
-    guess = severity.predict(test)
+    errors, costs = severity_check(claims)
     print(f"Cost per claim on {TEST_YEAR}: error (lower is better)")
-    flat_error = gamma_deviance(test["incurred"], np.full(len(test), average))
-    print(f"  Same cost for every claim: {flat_error:.4f}")
-    print(f"  Severity GLM:              {gamma_deviance(test['incurred'], guess):.4f}")
+    for name, error in errors.items():
+        print(f"  {name:<27}{error:.4f}")
     print("\nAverage cost per claim (1 = risk group)")
-    means = test.assign(expected=guess).groupby("risk_group")[["incurred", "expected"]]
-    print(means.mean().round(0).to_string())
+    print(costs.round(0).to_string(index=False))
 
     print(f"\nPure premium against real premium, {TEST_YEAR} (1 = risk group)")
     table = price_check(claims, vehicles).set_index("risk_group").T

@@ -15,7 +15,7 @@ import coral_bay.risk.severity
 from coral_bay.risk import boosting
 from coral_bay.risk.boosting import model_summary, worst_groups
 from coral_bay.risk.frequency import add_bands, add_risk_group
-from coral_bay.risk.history import risk_group_history, summarise
+from coral_bay.risk.history import cause_rates, risk_group_history, summarise
 from coral_bay.warehouse.build import build
 
 PAGE = str(Path(__file__).parent.parent / "pages" / "2_Model_results.py")
@@ -55,7 +55,7 @@ def test_page_shows_results_and_switches_model(tiny_warehouse, monkeypatch):
     history = summarise(vehicles)
     claims = table.loc[table.index.repeat(table["claims"])]
     cost = np.random.default_rng(4).gamma(2.0, 250.0, len(claims))
-    claims = claims.assign(incurred=cost)
+    claims = claims.assign(incurred=cost, cause="collision")
     monkeypatch.setattr(coral_bay.risk.severity, "load_claims", lambda: claims)
     monkeypatch.setattr(coral_bay.risk.severity, "load_vehicles", lambda: vehicles)
     monkeypatch.setattr(coral_bay.risk.frequency, "load_table", lambda: table)
@@ -67,7 +67,12 @@ def test_page_shows_results_and_switches_model(tiny_warehouse, monkeypatch):
     assert not app.error
     actual = table.query("year == 2026 and risk_group == 1")["claims"].sum()
     assert app.metric[0].value == f"{actual:,}"
-    assert "Does the price cover the claims?" in [s.value for s in app.subheader]
+    headings = [s.value for s in app.subheader]
+    assert "How much does a claim cost?" in headings
+    assert "Does the price cover the claims?" in headings
+    assert "What kind of claims do they have?" in " ".join(
+        m.value for m in app.markdown
+    )
     assert any("times** what it is now" in m.value for m in app.markdown)
 
     app.segmented_control(key="lift_model").set_value("LightGBM").run(timeout=60)
@@ -109,6 +114,22 @@ def test_history_keeps_the_group_apart():
     assert out.loc[1, "loss_ratio"] == 1.5
     assert out.loc[1, "claims_per_100"] == 200
     assert out.loc[0, "loss_ratio"] == 0
+
+
+def test_cause_rates_compare_only_similar_drivers():
+    people = {
+        "driver_age": [22, 22, 45],
+        "sum_insured": [350_000.0] * 3,
+        "region": ["Chaguanas", "Arima", "Chaguanas"],
+    }
+    vehicles = add_risk_group(pd.DataFrame({**people, "exposure": [2.0, 4.0, 9.0]}))
+    claims = add_risk_group(
+        pd.DataFrame({**people, "cause": ["collision", "collision", "theft"]})
+    )
+    rates = cause_rates(claims, vehicles)
+    assert list(rates["cause"]) == ["collision"]  # the 45-year-old's theft is left out
+    assert rates.loc[0, "risk_group"] == 50
+    assert rates.loc[0, "similar_drivers"] == 25
 
 
 def test_summary_and_worst_groups():

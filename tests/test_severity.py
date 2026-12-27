@@ -18,6 +18,7 @@ from coral_bay.risk.severity import (
     load_claims,
     load_vehicles,
     price_check,
+    severity_check,
 )
 from coral_bay.warehouse.build import build
 
@@ -96,6 +97,16 @@ def test_cost_table():
     assert row["actual_vs_expected"] == 1.5
     assert row["pure_premium"] == 200
     assert row["expected_loss_ratio"] == 2.0
+
+
+def test_severity_check_beats_one_average_and_skips_declined_claims():
+    claims = claims_from(sample(), declined=0.2)
+    claims["year"] = np.random.default_rng(3).choice([2024, 2025, 2026], len(claims))
+    errors, costs = severity_check(claims)
+    assert errors["Severity GLM"] < errors["Same cost for every claim"]
+    paid_now = (claims["year"] == 2026) & (claims["incurred"] > 0)
+    assert costs["claims"].sum() == paid_now.sum()
+    assert np.allclose(costs["actual"], costs["expected"], rtol=0.1)
 
 
 def test_price_check_learns_only_from_the_earlier_years():
