@@ -11,6 +11,7 @@ from test_warehouse import write_tiny_raw
 
 import coral_bay.risk.frequency
 import coral_bay.risk.history
+import coral_bay.risk.severity
 from coral_bay.risk import boosting
 from coral_bay.risk.boosting import model_summary, worst_groups
 from coral_bay.risk.frequency import add_bands, add_risk_group
@@ -50,7 +51,13 @@ def tiny_warehouse(tmp_path, monkeypatch):
 
 def test_page_shows_results_and_switches_model(tiny_warehouse, monkeypatch):
     table = made_up_table()
-    history = summarise(table.assign(premium=1_000.0, incurred=table["claims"] * 500.0))
+    vehicles = table.assign(premium=1_000.0, incurred=table["claims"] * 500.0)
+    history = summarise(vehicles)
+    claims = table.loc[table.index.repeat(table["claims"])]
+    cost = np.random.default_rng(4).gamma(2.0, 250.0, len(claims))
+    claims = claims.assign(incurred=cost)
+    monkeypatch.setattr(coral_bay.risk.severity, "load_claims", lambda: claims)
+    monkeypatch.setattr(coral_bay.risk.severity, "load_vehicles", lambda: vehicles)
     monkeypatch.setattr(coral_bay.risk.frequency, "load_table", lambda: table)
     monkeypatch.setattr(coral_bay.risk.history, "risk_group_history", lambda: history)
     monkeypatch.setattr(boosting, "GRID", boosting.GRID[:1])
@@ -60,6 +67,8 @@ def test_page_shows_results_and_switches_model(tiny_warehouse, monkeypatch):
     assert not app.error
     actual = table.query("year == 2026 and risk_group == 1")["claims"].sum()
     assert app.metric[0].value == f"{actual:,}"
+    assert "Does the price cover the claims?" in [s.value for s in app.subheader]
+    assert any("times** what it is now" in m.value for m in app.markdown)
 
     app.segmented_control(key="lift_model").set_value("LightGBM").run(timeout=60)
     assert not app.exception

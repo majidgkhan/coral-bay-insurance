@@ -17,6 +17,7 @@ from coral_bay.risk.severity import (
     gamma_deviance,
     load_claims,
     load_vehicles,
+    price_check,
 )
 from coral_bay.warehouse.build import build
 
@@ -95,6 +96,22 @@ def test_cost_table():
     assert row["actual_vs_expected"] == 1.5
     assert row["pure_premium"] == 200
     assert row["expected_loss_ratio"] == 2.0
+
+
+def test_price_check_learns_only_from_the_earlier_years():
+    df = sample()
+    df["year"] = np.random.default_rng(3).choice([2024, 2025, 2026], len(df))
+    claims = claims_from(df)
+    cost = claims.groupby("vehicle")["incurred"].sum()
+    df = df.assign(premium=1.0, incurred=cost.reindex(df.index, fill_value=0.0))
+    before = price_check(claims, df)
+    assert before["actual_vs_expected"].between(0.9, 1.1).all()
+
+    # Changing what happened in the test year must not change what we expected
+    late, late_claims = df["year"] == 2026, claims["year"] == 2026
+    df.loc[late, ["claims", "incurred"]] *= 10
+    claims.loc[late_claims, "incurred"] *= 10
+    assert np.allclose(price_check(claims, df)["expected"], before["expected"])
 
 
 def test_queries_run_and_agree_on_total_cost(tmp_path, monkeypatch):

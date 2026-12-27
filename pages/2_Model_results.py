@@ -11,6 +11,7 @@ from coral_bay.risk.boosting import (
 )
 from coral_bay.risk.frequency import RISK_REGIONS, TEST_YEAR, load_table
 from coral_bay.risk.history import risk_group_history
+from coral_bay.risk.severity import load_claims, load_vehicles, price_check
 
 st.set_page_config(page_title="Model results", layout="wide")
 st.title("Model results: motor claim frequency")
@@ -31,7 +32,8 @@ def results():
     table = load_table()
     if not {TEST_YEAR - 2, TEST_YEAR - 1, TEST_YEAR} <= set(table["year"]):
         return None  # two years to learn from and one to test on are needed
-    return *compare_models(table), risk_group_history()
+    prices = price_check(load_claims(), load_vehicles())
+    return *compare_models(table), risk_group_history(), prices
 
 
 found = results()
@@ -41,7 +43,7 @@ if found is None:
     )
     st.stop()
 
-test, expected, chosen, history = found
+test, expected, chosen, history, prices = found
 summary = model_summary(test, expected)
 actual = int(test.loc[test["risk_group"] == 1, "claims"].sum())
 claims_for = summary.set_index("model")["risk_group_claims"]
@@ -140,6 +142,59 @@ st.dataframe(
         ),
     },
     alt="Size and claim rate of the risk group in each year",
+)
+
+# --- The price ---
+st.subheader("Does the price cover the claims?")
+st.caption(
+    "Expected claims cost, also called the pure premium, is claims per year x cost per "
+    "claim. It leaves out expenses and profit."
+)
+price = prices.assign(
+    who=prices["risk_group"].map({1: "Risk group", 0: "All other motor"})
+).sort_values("risk_group", ascending=False)
+price = price.rename(
+    columns={"pure_premium": "Expected claims cost", "premium_per_year": "Premium paid"}
+)
+per_car = price[["who", "Expected claims cost", "Premium paid"]].round(0)
+by_group = price.set_index("risk_group")
+if 1 in by_group.index and 0 in by_group.index:
+    ratio = by_group["expected_loss_ratio"]
+    st.markdown(
+        f"For the risk group, expected claims cost is **{ratio[1]:.2f} times** the premium. "
+        f"For all other motor it is {ratio[0]:.2f} times. To match, the risk group's "
+        f"premium would need to be about **{ratio[1] / ratio[0]:.1f} times** what it is now."
+    )
+st.markdown(f"**Per car, per year, {TEST_YEAR} (TT\\$)**")
+st.echarts_chart(
+    {
+        "legend": {"top": 0},
+        "tooltip": {"trigger": "axis", "valueFormatter": "%,d"},
+        "grid": {"left": 8, "right": 8, "top": 40, "bottom": 8},
+        "dataset": {"source": per_car},
+        "xAxis": {"type": "category"},
+        "yAxis": {"type": "value", "axisLabel": {"formatter": "%,d"}},
+        "series": [
+            {
+                "type": "bar",
+                "name": name,
+                "encode": {"x": "who", "y": name},
+                "label": {"show": True, "position": "top", "formatter": "%,d"},
+            }
+            for name in ["Expected claims cost", "Premium paid"]
+        ],
+    },
+    height=320,
+    key="price",
+    alt="Per car, per year: "
+    + "; ".join(
+        f"{r.who} expected cost {r[2]:,.0f}, premium {r[3]:,.0f}"
+        for r in per_car.itertuples()
+    ),
+)
+st.info(
+    "This is a signal to review the price, not a final price. Some claims are still open, "
+    "and the model does not allow for rising claim costs."
 )
 
 # --- The models ---

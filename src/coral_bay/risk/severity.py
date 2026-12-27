@@ -98,11 +98,23 @@ def cost_table(vehicles: pd.DataFrame) -> pd.DataFrame:
     )
 
 
+def price_check(claims: pd.DataFrame, vehicles: pd.DataFrame) -> pd.DataFrame:
+    """Learn from the earlier years, then compare cost and premium in the test year."""
+    past_claims = claims[claims["year"] < TEST_YEAR]
+    now = vehicles[vehicles["year"] == TEST_YEAR]
+    expected = expected_cost(
+        now,
+        fit_glm(vehicles[vehicles["year"] < TEST_YEAR], RISK_GROUP_FORMULA),
+        fit_severity(past_claims),
+        costing_share(past_claims),
+    )
+    return cost_table(now.assign(expected=expected))
+
+
 def main() -> None:
     claims, vehicles = load_claims(), load_vehicles()
     past_claims = claims[claims["year"] < TEST_YEAR]
     severity = fit_severity(past_claims)
-    share = costing_share(past_claims)
 
     test = claims[(claims["year"] == TEST_YEAR) & (claims["incurred"] > 0)]
     average = past_claims.loc[past_claims["incurred"] > 0, "incurred"].mean()
@@ -115,11 +127,8 @@ def main() -> None:
     means = test.assign(expected=guess).groupby("risk_group")[["incurred", "expected"]]
     print(means.mean().round(0).to_string())
 
-    frequency = fit_glm(vehicles[vehicles["year"] < TEST_YEAR], RISK_GROUP_FORMULA)
-    now = vehicles[vehicles["year"] == TEST_YEAR]
-    now = now.assign(expected=expected_cost(now, frequency, severity, share))
     print(f"\nPure premium against real premium, {TEST_YEAR} (1 = risk group)")
-    table = cost_table(now).set_index("risk_group").T
+    table = price_check(claims, vehicles).set_index("risk_group").T
     print(table.to_string(float_format=lambda x: f"{x:,.2f}"))
 
 
