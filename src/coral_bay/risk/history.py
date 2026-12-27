@@ -14,7 +14,7 @@ WITH costs AS (
     WHERE line_of_business = 'motor'
     GROUP BY ALL
 )
-SELECT f.year, c.region,
+SELECT f.year, c.region, v.usage,
        f.driver_age_at_start AS driver_age,
        CAST(f.sum_insured AS DOUBLE) AS sum_insured,
        f.earned_exposure AS exposure,
@@ -23,6 +23,7 @@ SELECT f.year, c.region,
        CAST(coalesce(k.incurred, 0) AS DOUBLE) AS incurred
 FROM gold.fact_premiums f
 JOIN gold.dim_customer c USING (customer_id)
+JOIN gold.dim_vehicle v ON v.vehicle_id = f.vehicle_id
 LEFT JOIN costs k
        ON k.policy_id = f.policy_id AND k.vehicle_id = f.vehicle_id AND k.year = f.year
 WHERE f.line_of_business = 'motor'
