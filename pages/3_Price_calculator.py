@@ -3,7 +3,7 @@
 import streamlit as st
 
 from coral_bay.app import queries
-from coral_bay.risk.frequency import TEST_YEAR, add_bands
+from coral_bay.risk.frequency import RISK_AGE, RISK_VALUE, TEST_YEAR, add_bands
 from coral_bay.risk.severity import estimate, fit_models, load_claims, load_vehicles
 
 st.set_page_config(page_title="Price calculator", layout="wide")
@@ -76,8 +76,8 @@ with results:
         )
     if result["risk_group"]:
         st.warning(
-            "This driver is in the risk group: under 25, with a car worth TT\\$300,000 "
-            "or more, in a high-risk region."
+            f"This driver is in the risk group: under {RISK_AGE}, with a car worth "
+            f"TT\\${RISK_VALUE:,} or more, in a high-risk region."
         )
 
     # How much the models have seen of people like this

@@ -3,7 +3,7 @@
 import pandas as pd
 
 from coral_bay.app.queries import run
-from coral_bay.risk.frequency import add_risk_group
+from coral_bay.risk.frequency import RISK_AGE, RISK_VALUE, add_risk_group
 
 # One row = one insured vehicle, on one policy, in one calendar year
 HISTORY_SQL = """
@@ -55,11 +55,11 @@ def risk_group_history() -> pd.DataFrame:
 def cause_rates(claims: pd.DataFrame, vehicles: pd.DataFrame) -> pd.DataFrame:
     """Claims per 100 vehicle-years by cause: the risk group against similar drivers.
 
-    Similar drivers are also under 25 with cars worth 300,000+, but in other regions.
+    Similar drivers are as young, with cars worth as much, but in other regions.
     """
 
     def similar(df: pd.DataFrame) -> pd.DataFrame:
-        return df[(df["driver_age"] < 25) & (df["sum_insured"] >= 300_000)]
+        return df[(df["driver_age"] < RISK_AGE) & (df["sum_insured"] >= RISK_VALUE)]
 
     exposure = similar(vehicles).groupby("risk_group")["exposure"].sum()
     counts = (

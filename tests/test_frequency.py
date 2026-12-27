@@ -67,7 +67,7 @@ def test_risk_group_needs_all_three_conditions():
     df = pd.DataFrame(
         {
             "driver_age": [24, 25, 24, 24],
-            "sum_insured": [300_000.0, 300_000.0, 299_999.0, 300_000.0],
+            "sum_insured": [250_000.0, 250_000.0, 249_999.0, 250_000.0],
             "region": ["Chaguanas", "Chaguanas", "Chaguanas", "Arima"],
         }
     )

@@ -9,7 +9,13 @@ from coral_bay.risk.boosting import (
     model_summary,
     worst_groups,
 )
-from coral_bay.risk.frequency import RISK_REGIONS, TEST_YEAR, load_table
+from coral_bay.risk.frequency import (
+    RISK_AGE,
+    RISK_REGIONS,
+    RISK_VALUE,
+    TEST_YEAR,
+    load_table,
+)
 from coral_bay.risk.history import cause_rates, risk_group_history
 from coral_bay.risk.severity import (
     load_claims,
@@ -64,7 +70,7 @@ others = history[history["risk_group"] == 0].set_index("year")
 # --- The finding ---
 st.subheader("The group the first model missed")
 st.markdown(
-    "**Drivers under 25, with cars worth TT\\$300,000 or more, in "
+    f"**Drivers under {RISK_AGE}, with cars worth TT\\${RISK_VALUE:,} or more, in "
     f"{', '.join(RISK_REGIONS[:-1])} and {RISK_REGIONS[-1]}.**"
 )
 with st.container(horizontal=True):
@@ -157,8 +163,8 @@ st.dataframe(
 
 st.markdown("**What kind of claims do they have?**")
 st.caption(
-    f"Claims per 100 vehicle-years, {TEST_YEAR - 2} to {TEST_YEAR}. Both groups are under 25 "
-    "with cars worth TT\\$300,000 or more, but in different regions."
+    f"Claims per 100 vehicle-years, {TEST_YEAR - 2} to {TEST_YEAR}. Both groups are under "
+    f"{RISK_AGE} with cars worth TT\\${RISK_VALUE:,} or more, but in different regions."
 )
 cause_data = causes.assign(cause=causes["cause"].str.capitalize()).round(1)
 cause_data = cause_data.rename(

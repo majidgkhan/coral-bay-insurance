@@ -7,7 +7,7 @@ import pandas as pd
 import streamlit as st
 
 from coral_bay.app import queries
-from coral_bay.risk.frequency import TEST_YEAR
+from coral_bay.risk.frequency import RISK_AGE, RISK_VALUE, TEST_YEAR
 from coral_bay.risk.portfolio import (
     Assumptions,
     add_prices,
@@ -133,7 +133,7 @@ with left:
         required=True,
         key="who",
         help="The price at which a customer reaches your target profit. "
-        "Risk group: under 25, car worth TT\\$300,000+, in three regions.",
+        f"Risk group: under {RISK_AGE}, car worth TT\\${RISK_VALUE:,}+, in three regions.",
     )
 with middle:
     cap = st.select_slider(

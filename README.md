@@ -6,18 +6,18 @@ models and a Streamlit app. **All data is synthetic.**
 ## Main finding
 
 **One small group of motor customers costs far more than it pays.** They are drivers under
-25, with cars worth TT$300,000 or more, in Tunapuna-Piarco, San Juan-Laventille and Chaguanas.
+25, with cars worth TT$250,000 or more, in Tunapuna-Piarco, San Juan-Laventille and Chaguanas.
 
 | Per car, per year (2026) | Risk group | All other motor |
 | --- | --- | --- |
-| Expected claims cost | TT$51,077 | TT$4,294 |
-| Premium paid | TT$30,642 | TT$6,779 |
-| Expected cost ÷ premium | **1.67** | 0.63 |
+| Expected claims cost | TT$48,240 | TT$4,236 |
+| Premium paid | TT$29,213 | TT$6,733 |
+| Expected cost ÷ premium | **1.65** | 0.63 |
 
-The group grew about sixfold from 2024 to 2026. By 2026 it was 14% of motor premium but 26%
+The group grew nearly fivefold from 2024 to 2026. By 2026 it was 15% of motor premium but 29%
 of claims cost.
 
-![Model results page: the risk group had 338 claims in 2026, the first model expected 185, and the improved model expected 343](docs/images/model_results.png)
+![Model results page: the risk group had 386 claims in 2026, the first model expected 207, and the improved model expected 387](docs/images/model_results.png)
 
 ## How I found it
 
@@ -31,20 +31,22 @@ of claims cost.
 
 Models learn from 2024-2025 and are scored on 2026. LightGBM's settings were chosen on 2025.
 
-| Model | Error on 2026 (Poisson deviance, lower is better) | Expected claims for the risk group (actual: 338) |
+| Model | Error on 2026 (Poisson deviance, lower is better) | Expected claims for the risk group (actual: 386) |
 | --- | --- | --- |
-| Same rate for everyone | 0.41507 | 151 |
-| GLM | 0.41334 | 185 |
-| GLM + age × car value | 0.41211 | 250 |
-| LightGBM | 0.41213 | 234 |
-| **GLM + risk group** | **0.41117** | **343** |
+| Same rate for everyone | 0.41507 | 170 |
+| GLM | 0.41334 | 207 |
+| GLM + age × car value | 0.41211 | 272 |
+| LightGBM | 0.41213 | 265 |
+| **GLM + risk group** | **0.41053** | **387** |
 
 ### Limits
 
 - The data generator has a problem planted in it on purpose, for the models to find. Real data
   would be messier.
-- I found the group partly by looking at 2026, so its 2026 score is a little flattering.
-  Trained on 2024 alone, the model expected 152 claims for the group in 2025, and there were 152.
+- I found the group, and noticed that its first car value limit (TT$300,000) was too high,
+  partly by looking at 2026, so its 2026 score is a little flattering. I chose the new limit by
+  learning from 2024 and checking on 2025: the model expected 178 claims for the group in 2025,
+  and there were 182.
 - The cost result is a signal to review the price, not a final price. It leaves out expenses,
   some 2026 claims are still open, and the model does not allow for rising claim costs.
 

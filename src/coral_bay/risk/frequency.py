@@ -22,6 +22,9 @@ INTERACTION_FORMULA = "claims ~ C(age_band) * C(value_band) + C(region) + C(usag
 RISK_GROUP_FORMULA = FORMULA + " + risk_group"
 # These had the highest actual vs expected claims for that kind of driver, in 2024 as in 2026
 RISK_REGIONS = ["Tunapuna-Piarco", "San Juan-Laventille", "Chaguanas"]
+RISK_AGE = 25  # younger than this
+# This car value or more. Learning from 2024, it predicted 2025 best of seven limits tried
+RISK_VALUE = 250_000
 
 # One row = one insured vehicle, on one policy, in one calendar year.
 # Claims are counted first and joined second, so vehicles with no claims are kept as 0.
@@ -58,9 +61,9 @@ def add_bands(df: pd.DataFrame) -> pd.DataFrame:
 
 
 def add_risk_group(df: pd.DataFrame) -> pd.DataFrame:
-    """Mark (1 or 0) drivers under 25 with cars worth 300,000+ in the three risk regions."""
-    young = df["driver_age"] < 25
-    expensive = df["sum_insured"] >= 300_000
+    """Mark (1 or 0) young drivers with expensive cars in the three risk regions."""
+    young = df["driver_age"] < RISK_AGE
+    expensive = df["sum_insured"] >= RISK_VALUE
     return df.assign(
         risk_group=(young & expensive & df["region"].isin(RISK_REGIONS)).astype(int)
     )
