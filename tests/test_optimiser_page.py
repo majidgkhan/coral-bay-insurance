@@ -62,6 +62,7 @@ def test_simulation_runs(app):
     app.button(key="simulate").click().run(timeout=60)
     assert not app.exception
     assert len(app.dataframe) == before + 1
+    assert "Out of 1,000 imagined years" in " ".join(m.value for m in app.markdown)
 
 
 def test_page_explains_when_there_are_too_few_claims(tiny_warehouse):  # noqa: F811

@@ -52,6 +52,16 @@ class Market:
 
 
 @dataclass(frozen=True)
+class Doubt:
+    """How wrong our own estimates could be. These sizes are assumptions too."""
+
+    accept: float = 0.20  # the share who accept a 10% increase: this much either way
+    claims: float = 0.10  # error in all expected claims costs (one std. dev.)
+    risk_group: float = 0.10  # further error for the risk group (one std. dev.)
+    adverse: float = 0.20  # extra cost of those who accept: anything from 0 to this
+
+
+@dataclass(frozen=True)
 class Plan:
     """A price change for every car, and which cars are not renewed at all."""
 
@@ -214,6 +224,20 @@ def best_plan(
     return best
 
 
+def draw_reality(rng, market: Market, doubt: Doubt) -> tuple[Market, np.ndarray]:
+    """One way the truth could differ from our estimates.
+
+    Returns how customers really behave, and the cost errors (all cars, risk group).
+    """
+    accept = market.accept_10 + rng.uniform(-doubt.accept, doubt.accept)
+    adverse = market.adverse + rng.uniform(0, doubt.adverse)
+    size = np.array([doubt.claims, doubt.risk_group])
+    error = rng.lognormal(-(size**2) / 2, size)  # 1 on average
+    return replace(
+        market, accept_10=float(np.clip(accept, 0, 1)), adverse=adverse
+    ), error
+
+
 def simulate(
     cars: pd.DataFrame,
     plans: dict[str, Plan],
@@ -223,23 +247,21 @@ def simulate(
     years: int = 1000,
     bad_year: float = 0.05,
     seed: int = 1,
+    doubt: Doubt | None = None,
 ) -> pd.DataFrame:
     """Profit of each plan in many random years, one column per plan.
 
     Every plan faces the same luck, so differences come from the plan. bad_year is an
     assumption: how much total claims cost swings from year to year (one std. dev.).
+    With doubt, each year also draws how wrong our estimates turn out to be.
     """
     rng = np.random.default_rng(seed)
+    doubt_rng = np.random.default_rng(seed + 1)  # so doubt does not change the luck
     rate = predict(models.frequency, cars).to_numpy() * models.share
     each = models.severity.predict(cars).to_numpy()
     shape = 1 / models.severity.scale
     today = cars["premium"].to_numpy()
-    chance = {
-        n: np.where(p.removed, 0.0, market.accepted(p.change)) for n, p in plans.items()
-    }
-    extra = {
-        n: np.where(p.change > 0, 1 + market.adverse, 1.0) for n, p in plans.items()
-    }
+    in_group = cars["risk_group"].to_numpy() == 1
 
     profits = np.empty((years, len(plans)))
     for year in range(years):
@@ -249,10 +271,15 @@ def simulate(
         cost[hit] = rng.gamma(shape * count[hit], each[hit] / shape)
         cost *= (1 + market.claims_shock) * rng.lognormal(-(bad_year**2) / 2, bad_year)
         mood = rng.random(len(cars))
-        for i, (name, plan) in enumerate(plans.items()):
-            stays = mood < chance[name]
+        real = market
+        if doubt:
+            real, error = draw_reality(doubt_rng, market, doubt)
+            cost *= np.where(in_group, error[0] * error[1], error[0])
+        for i, plan in enumerate(plans.values()):
+            stays = mood < np.where(plan.removed, 0.0, real.accepted(plan.change))
             premium = (today * (1 + plan.change))[stays].sum()
-            claims = (cost * extra[name])[stays].sum()
+            extra = np.where(plan.change > 0, 1 + real.adverse, 1.0)
+            claims = (cost * extra)[stays].sum()
             profits[year, i] = profit_of(premium, claims, today.sum(), market, assume)
     return pd.DataFrame(profits, columns=list(plans))
 

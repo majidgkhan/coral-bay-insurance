@@ -9,6 +9,7 @@ import pytest
 from coral_bay.risk import scenarios
 from coral_bay.risk.portfolio import Assumptions
 from coral_bay.risk.scenarios import (
+    Doubt,
     Market,
     add_other_policies,
     best_plan,
@@ -172,3 +173,21 @@ def test_other_policies_lists_only_active_policies_of_the_same_customer(
     out = add_other_policies(pd.DataFrame({"policy_id": ["M1", "M1", "M2", "M3"]}))
     both = "commercial property, home"
     assert list(out["other_policies"]) == [both, both, "none", "none"]
+
+
+def test_doubt_widens_the_range_and_no_doubt_changes_nothing(monkeypatch):
+    df = cars(2_000).assign(risk_group=[0, 1] * 2_000)
+    monkeypatch.setattr(scenarios, "predict", lambda model, d: pd.Series(0.5, d.index))
+    severity = SimpleNamespace(scale=1.0, predict=lambda d: d["expected"] / 0.4)
+    models = SimpleNamespace(frequency=None, severity=severity, share=0.8)
+    plans = {"Do nothing": standard_plans(df)["Do nothing"], "Plan": make_plan(df)}
+
+    def years(doubt):
+        return simulate(df, plans, models, Market(), ASSUME, years=400, doubt=doubt)
+
+    sure, unsure = years(None), years(Doubt())
+    pd.testing.assert_frame_equal(sure, years(Doubt(0, 0, 0, 0)))
+    assert (unsure.std() > 1.5 * sure.std()).all()
+    # Cost errors are 1 on average, so doing nothing keeps its average profit
+    gap = unsure["Do nothing"].mean() - sure["Do nothing"].mean()
+    assert abs(gap) / df["premium"].sum() < 0.03

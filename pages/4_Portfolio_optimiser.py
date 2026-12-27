@@ -16,6 +16,7 @@ from coral_bay.risk.portfolio import (
     set_prices,
 )
 from coral_bay.risk.scenarios import (
+    Doubt,
     Market,
     add_other_policies,
     compare,
@@ -299,16 +300,68 @@ with st.expander("All plans in detail"):
         alt="Premium, claims, loss ratio, profit and customers kept for every plan",
     )
 
-# --- Bad years ---
-st.subheader("How bad could a year be?")
+# --- Monte Carlo simulation ---
+st.subheader("How sure can we be? Monte Carlo simulation")
 st.caption(
-    "Simulates 500 years with random claims and random customer decisions. It assumes the "
-    "models are right, so the real risk is higher."
+    "Imagines next year 1,000 times. Each time, accidents and customer decisions are random, "
+    "and our own estimates turn out to be wrong by a random amount."
 )
-if st.button("Simulate 500 years", key="simulate"):
-    pair = {"Do nothing": plans["Do nothing"], "Your plan": plan}
+doubt = Doubt()
+with st.expander("How wrong could our estimates be?"):
+    st.markdown(
+        f"""These sizes are assumptions, not facts from the data.
+
+- **Customers who accept a 10% increase:** up to {100 * doubt.accept:.0f} points more or fewer than your setting.
+- **Claims cost of all cars:** usually within {100 * doubt.claims:.0f}% of the estimate, sometimes further.
+- **Claims cost of the risk group:** a further error of about the same size.
+- **Customers who accept an increase:** up to {100 * doubt.adverse:.0f}% more costly than your setting.
+
+Your expense and target profit settings stay fixed."""
+    )
+if st.button("Imagine 1,000 years", key="simulate"):
+    pair = {"Your plan": plan, "Do nothing": plans["Do nothing"]}
     with st.spinner("Simulating..."):
-        years = simulate(cars, pair, models, market, assume, years=500) / MILLION
+        years = (
+            simulate(cars, pair, models, market, assume, years=1000, doubt=doubt)
+            / MILLION
+        )
+    wins = (years > 0).sum()
+    better = (years["Your plan"] > years["Do nothing"]).sum()
+    st.markdown(
+        f"Out of 1,000 imagined years, **your plan makes a profit in {wins['Your plan']:,}**. "
+        f"Doing nothing makes a profit in {wins['Do nothing']:,}. "
+        f"Your plan does better than doing nothing in **{better:,}**."
+    )
+    width = 10
+    low = np.floor(years / width).astype(int) * width
+    starts = range(low.min().min(), low.max().max() + width, width)
+    counts = pd.DataFrame({name: low[name].value_counts() for name in pair})
+    counts = counts.reindex(starts, fill_value=0).fillna(0).astype(int)
+    counts.insert(0, "profit", [f"{a} to {a + width}" for a in starts])
+    st.markdown("**Number of imagined years, by motor profit (TT\\$ m)**")
+    st.echarts_chart(
+        {
+            "legend": {"top": 0},
+            "tooltip": {"trigger": "axis"},
+            "grid": {"left": 8, "right": 16, "top": 40, "bottom": 32},
+            "dataset": {"source": counts},
+            "xAxis": {
+                "type": "category",
+                "name": "Profit in the year (TT$ m)",
+                "nameLocation": "middle",
+                "nameGap": 28,
+            },
+            "yAxis": {"type": "value"},
+            "series": [
+                {"type": "bar", "name": name, "encode": {"x": "profit", "y": name}}
+                for name in pair
+            ],
+        },
+        height=340,
+        key="years",
+        alt=f"Your plan makes a profit in {wins['Your plan']} of 1,000 imagined years; "
+        f"doing nothing does in {wins['Do nothing']}",
+    )
     st.dataframe(
         pd.DataFrame(
             {
@@ -333,7 +386,7 @@ if st.button("Simulate 500 years", key="simulate"):
                 "Chance of a profit (%)", format="%.0f"
             ),
         },
-        alt="Average, bad and good year profit for doing nothing and for your plan",
+        alt="Average, bad and good year profit for your plan and for doing nothing",
     )
 
 # --- Action list ---
