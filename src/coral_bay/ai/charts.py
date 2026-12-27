@@ -39,26 +39,30 @@ def choose_chart(df: pd.DataFrame) -> ChartSpec:
     time = next((c for c in others if c.lower() in TIME_COLUMNS), None)
     categories = [c for c in others if c != time]
 
+    # With several measures, y lists them all: the page charts one at a time (a dropdown)
     if time:
-        # one line per category if there is exactly one category column and one measure
-        if len(categories) == 1 and len(numbers) == 1:
+        if len(categories) == 1:  # one line per category, e.g. per line of business
             return ChartSpec("line", x=time, y=numbers, series=categories[0])
         if not categories:
             return ChartSpec("line", x=time, y=numbers)
         return ChartSpec("table")
 
     if len(categories) == 1 and len(df) <= MAX_BARS:
-        return ChartSpec("bar", x=categories[0], y=numbers[:1])
+        return ChartSpec("bar", x=categories[0], y=numbers)
     return ChartSpec("table")
 
 
-def chart_data(df: pd.DataFrame, spec: ChartSpec) -> pd.DataFrame:
-    """Reshape the result into what st.line_chart / st.bar_chart expect: x as the index."""
+def chart_data(df: pd.DataFrame, spec: ChartSpec, measure: str | None = None) -> pd.DataFrame:
+    """Reshape the result into what st.line_chart / st.bar_chart expect: x as the index.
+
+    measure picks which number to chart; by default the first one.
+    """
+    measure = measure or spec.y[0]
     if spec.series:
-        data = df.pivot_table(index=spec.x, columns=spec.series, values=spec.y[0], aggfunc="sum")
+        data = df.pivot_table(index=spec.x, columns=spec.series, values=measure, aggfunc="sum")
         data.columns = [str(c) for c in data.columns]
     else:
-        data = df.set_index(spec.x)[spec.y]
+        data = df.set_index(spec.x)[[measure]]
     # Years as text, so the axis reads 2024 rather than 2,024
     data.index = data.index.astype(str)
     return data

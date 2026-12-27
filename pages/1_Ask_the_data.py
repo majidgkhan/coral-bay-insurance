@@ -63,10 +63,15 @@ if question.strip():
         spec = choose_chart(df)
         if spec.kind == "metric":
             st.metric(spec.y[0].replace("_", " ").capitalize(), f"{df[spec.y[0]].iloc[0]:,.4g}")
-        elif spec.kind == "line":
-            st.line_chart(chart_data(df, spec))
-        elif spec.kind == "bar":
-            st.bar_chart(chart_data(df, spec))
+        elif spec.kind in ("line", "bar"):
+            measure = spec.y[0]
+            if len(spec.y) > 1:  # several numbers per row: choose which one to chart
+                measure = st.selectbox("Chart", spec.y, format_func=lambda c: c.replace("_", " "))
+            data = chart_data(df, spec, measure)
+            if spec.kind == "line":
+                st.line_chart(data)
+            else:
+                st.bar_chart(data)
         st.dataframe(df, hide_index=True, width="stretch")
 
     with st.expander("SQL the AI wrote", expanded=False):
