@@ -17,6 +17,7 @@ from coral_bay.risk.portfolio import (
 )
 from coral_bay.risk.scenarios import (
     Market,
+    add_other_policies,
     compare,
     is_protected,
     make_plan,
@@ -338,14 +339,21 @@ if st.button("Simulate 500 years", key="simulate"):
 # --- Action list ---
 st.subheader("Action list")
 st.caption(
-    "Active policies whose price your plan would change, priced for their next full year. "
+    "Cars on active policies whose price your plan would change, priced for their next full year. "
     "Drivers are a year older by then, so some leave the risk group."
 )
-actions = renewal_list(vehicles, models, assume, **settings)
-st.markdown(f"**{len(actions):,} policies** would get a new price.")
+actions = add_other_policies(renewal_list(vehicles, models, assume, **settings))
+has_other = actions["other_policies"] != "none"
+st.markdown(
+    f"**{len(actions):,} cars** on {actions['policy_id'].nunique():,} policies would get a "
+    f"new price. For **{has_other.sum():,}** of them, the customer also has an active home or "
+    "commercial policy: call these customers first."
+)
 if len(actions):
+    only_other = st.toggle("Show only customers with other policies", key="only_other")
+    shown = actions[has_other] if only_other else actions
     st.dataframe(
-        actions.head(100),
+        shown.head(100),
         hide_index=True,
         column_config={
             "policy_id": "Policy",
@@ -360,10 +368,14 @@ if len(actions):
             ),
             "new_price": st.column_config.NumberColumn("New price", format="%,.0f"),
             "change_percent": st.column_config.NumberColumn("Change", format="%+.1f%%"),
+            "other_policies": "Other policies",
         },
-        alt="The 100 policies with the largest price changes",
+        alt="The cars with the largest price changes, and what else each customer holds",
     )
-    st.caption("Showing the 100 largest changes. The download has all of them.")
+    st.caption(
+        f"Showing {min(len(shown), 100):,} of {len(actions):,} cars, largest changes first. "
+        "The download has all of them."
+    )
     st.download_button(
         "Download the full list (CSV)",
         actions.to_csv(index=False),
@@ -374,5 +386,6 @@ if len(actions):
     )
 st.info(
     "Before acting: check the assumptions, and have legal review any pricing by age or "
-    "region. Some of these customers also hold other policies with you."
+    "region. A customer who leaves may take their other policies too, and the profit figures "
+    "on this page do not count that."
 )

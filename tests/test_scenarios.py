@@ -1,6 +1,7 @@
 from dataclasses import replace
 from types import SimpleNamespace
 
+import duckdb
 import numpy as np
 import pandas as pd
 import pytest
@@ -9,6 +10,7 @@ from coral_bay.risk import scenarios
 from coral_bay.risk.portfolio import Assumptions
 from coral_bay.risk.scenarios import (
     Market,
+    add_other_policies,
     best_plan,
     compare,
     is_protected,
@@ -149,3 +151,24 @@ def test_a_plan_that_risks_profitable_customers_is_not_protected():
     )
     # Today loses 40, so losing every customer (0) looks "better", but is no protection
     assert not is_protected(df, make_plan(df, everyone=0.1), market, ASSUME)
+
+
+def test_other_policies_lists_only_active_policies_of_the_same_customer(
+    tmp_path, monkeypatch
+):
+    path = tmp_path / "wh.duckdb"
+    with duckdb.connect(str(path)) as con:
+        con.execute("CREATE SCHEMA gold")
+        con.execute(
+            "CREATE TABLE gold.dim_policy AS SELECT * FROM (VALUES "
+            "('M1', 'A', 'motor', 'active'), ('H1', 'A', 'home', 'active'), "
+            "('C1', 'A', 'commercial property', 'active'), "
+            "('M2', 'B', 'motor', 'active'), ('H2', 'B', 'home', 'lapsed'), "
+            "('M3', 'C', 'motor', 'active')"
+            ") t(policy_id, customer_id, line_of_business, status)"
+        )
+    monkeypatch.setenv("CORAL_BAY_WAREHOUSE", str(path))
+    # M1 is there twice: two cars on one policy must stay two rows
+    out = add_other_policies(pd.DataFrame({"policy_id": ["M1", "M1", "M2", "M3"]}))
+    both = "commercial property, home"
+    assert list(out["other_policies"]) == [both, both, "none", "none"]

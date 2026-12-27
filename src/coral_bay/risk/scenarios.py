@@ -12,6 +12,7 @@ from itertools import product
 import numpy as np
 import pandas as pd
 
+from coral_bay.app.queries import run
 from coral_bay.risk.frequency import (
     TEST_YEAR,
     add_bands,
@@ -22,6 +23,17 @@ from coral_bay.risk.portfolio import Assumptions, add_prices
 from coral_bay.risk.severity import Models, fit_models, load_claims, load_vehicles
 
 UNDO_CUT = 1 / 0.9 - 1  # renewals in 2025 were cut by 10%; this puts it back
+
+# For each active motor policy: the other kinds of active policy the same customer holds
+OTHER_POLICIES_SQL = """
+SELECT m.policy_id, string_agg(DISTINCT o.line_of_business, ', '
+                               ORDER BY o.line_of_business) AS other_policies
+FROM gold.dim_policy m
+JOIN gold.dim_policy o ON o.customer_id = m.customer_id
+WHERE m.line_of_business = 'motor' AND m.status = 'active'
+  AND o.line_of_business <> 'motor' AND o.status = 'active'
+GROUP BY m.policy_id
+"""
 
 
 @dataclass(frozen=True)
@@ -105,7 +117,7 @@ def standard_plans(cars: pd.DataFrame) -> dict[str, Plan]:
 def renewal_list(
     vehicles: pd.DataFrame, models: Models, assume: Assumptions, **settings
 ) -> pd.DataFrame:
-    """The action list: every active policy whose price the plan would change.
+    """The action list: every car on an active policy whose price the plan would change.
 
     Each car is priced for its next full year, when the driver is a year older.
     """
@@ -132,6 +144,14 @@ def renewal_list(
         }
     )
     return out[change > 0].sort_values("change_percent", ascending=False)
+
+
+def add_other_policies(actions: pd.DataFrame) -> pd.DataFrame:
+    """Add what else each customer holds, so staff know who to call before writing."""
+    other = run(OTHER_POLICIES_SQL).set_index("policy_id")["other_policies"]
+    return actions.assign(
+        other_policies=actions["policy_id"].map(other).astype("str").fillna("none")
+    )
 
 
 def profit_of(
