@@ -1,2 +1,95 @@
-# coral-bay-insurance
-AI and data transformation of a fictional Caribbean insurer: data platform, risk models, RAG assistant, governance
+# Coral Bay Insurance
+
+A data and AI project for a **fictional** insurer in Trinidad: a data warehouse, claims
+models and a Streamlit app. **All data is synthetic.**
+
+## Main finding
+
+**One small group of motor customers costs far more than it pays.** They are drivers under
+25, with cars worth TT$300,000 or more, in Tunapuna-Piarco, San Juan-Laventille and Chaguanas.
+
+| Per car, per year (2026) | Risk group | All other motor |
+| --- | --- | --- |
+| Expected claims cost | TT$51,077 | TT$4,294 |
+| Premium paid | TT$30,642 | TT$6,779 |
+| Expected cost ÷ premium | **1.67** | 0.63 |
+
+The group grew about sixfold from 2024 to 2026. By 2026 it was 14% of motor premium but 26%
+of claims cost.
+
+![Model results page: the risk group had 338 claims in 2026, the first model expected 185, and the improved model expected 343](docs/images/model_results.png)
+
+## How I found it
+
+1. **Built a Poisson GLM** for how often people claim, using time insured as an offset.
+2. **Challenged it with LightGBM**, which did better, so the GLM was missing something.
+3. **Investigated the gap** and found the group. Its collision rate is about 2.5 times that of
+   similar drivers in other regions.
+4. **Added one term to the GLM.** It then beat LightGBM and stayed easy to explain.
+5. **Added a Gamma GLM** for the cost of each claim. Multiplying the two gives the pure
+   premium: the expected claims cost of insuring a car for a year.
+
+Models learn from 2024-2025 and are scored on 2026. LightGBM's settings were chosen on 2025.
+
+| Model | Error on 2026 (Poisson deviance, lower is better) | Expected claims for the risk group (actual: 338) |
+| --- | --- | --- |
+| Same rate for everyone | 0.41507 | 151 |
+| GLM | 0.41334 | 185 |
+| GLM + age × car value | 0.41211 | 250 |
+| LightGBM | 0.41213 | 234 |
+| **GLM + risk group** | **0.41117** | **343** |
+
+### Limits
+
+- The data generator has a problem planted in it on purpose, for the models to find. Real data
+  would be messier.
+- I found the group partly by looking at 2026, so its 2026 score is a little flattering.
+  Trained on 2024 alone, the model expected 152 claims for the group in 2025, and there were 152.
+- The cost result is a signal to review the price, not a final price. It leaves out expenses,
+  some 2026 claims are still open, and the model does not allow for rising claim costs.
+
+## What's in the project
+
+| Part | What it does |
+| --- | --- |
+| `src/coral_bay/generator` | Creates the synthetic customers, policies, vehicles and claims |
+| `src/coral_bay/warehouse` | Builds a DuckDB warehouse (bronze, silver, gold) and runs quality checks |
+| `src/coral_bay/risk` | Claim frequency, LightGBM, claim severity and pure premium models |
+| `src/coral_bay/ai` | Turns a plain-English question into SQL, with guardrails |
+| `streamlit_app.py`, `pages` | The app: executive overview, Ask the data, Model results |
+| `docs/data_model.md` | The tables and how they connect |
+
+**Ask the data** lets an AI write SQL, so every query is checked first. It must be a single
+read-only query on approved tables, and customer IDs are masked. The checks are tested against
+attack queries.
+
+## Run it
+
+You need [uv](https://docs.astral.sh/uv/). On a Mac, LightGBM also needs
+`brew install libomp`.
+
+```bash
+git clone https://github.com/majidgkhan/coral-bay-insurance.git
+cd coral-bay-insurance
+uv sync
+uv run python -m coral_bay.generator.main     # create the data (under a minute)
+uv run python -m coral_bay.warehouse.build    # build the warehouse
+uv run streamlit run streamlit_app.py         # open the app
+```
+
+Only **Ask the data** needs an API key. Put one of these in a file named `.env`, which git
+ignores: `GROQ_API_KEY`, `GEMINI_API_KEY`, `OPENROUTER_API_KEY` or `GITHUB_MODELS_TOKEN`.
+Groq is the default. To use another, also set `LLM_PROVIDER` to `gemini`, `openrouter` or
+`github`.
+
+To see the model results in the terminal, or run the tests:
+
+```bash
+uv run python -m coral_bay.risk.boosting    # compare the frequency models
+uv run python -m coral_bay.risk.severity    # claim cost and pure premium
+uv run pytest
+```
+
+## Planned
+
+A RAG assistant for policy documents, and model governance.
