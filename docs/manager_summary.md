@@ -49,6 +49,9 @@ policies with us: if those who leave take these too, profit falls by about TT$0.
 
 In each case the plan is at least TT$23 million better than doing nothing.
 
+In 1,000 simulated years, allowing for errors in our own estimates, the plan made a profit in
+90% of them, against 41% if we do nothing. The size of those errors is our assumption.
+
 ## Before we act
 
 1. **Finance** confirms the real expense figure, and how much of it is fixed.
