@@ -1,0 +1,50 @@
+"""How the risk group's size, claims and loss ratio changed from year to year."""
+
+import pandas as pd
+
+from coral_bay.app.queries import run
+from coral_bay.risk.frequency import add_risk_group
+
+# One row = one insured vehicle, on one policy, in one calendar year
+HISTORY_SQL = """
+WITH costs AS (
+    SELECT policy_id, vehicle_id, loss_year AS year,
+           count(*) AS claims, sum(incurred) AS incurred
+    FROM gold.fact_claims
+    WHERE line_of_business = 'motor'
+    GROUP BY ALL
+)
+SELECT f.year, c.region,
+       f.driver_age_at_start AS driver_age,
+       CAST(f.sum_insured AS DOUBLE) AS sum_insured,
+       f.earned_exposure AS exposure,
+       CAST(f.earned_premium AS DOUBLE) AS premium,
+       CAST(coalesce(k.claims, 0) AS INTEGER) AS claims,
+       CAST(coalesce(k.incurred, 0) AS DOUBLE) AS incurred
+FROM gold.fact_premiums f
+JOIN gold.dim_customer c USING (customer_id)
+LEFT JOIN costs k
+       ON k.policy_id = f.policy_id AND k.vehicle_id = f.vehicle_id AND k.year = f.year
+WHERE f.line_of_business = 'motor'
+  AND f.year BETWEEN 2024 AND 2026
+  AND f.earned_exposure > 0
+"""
+
+
+def summarise(rows: pd.DataFrame) -> pd.DataFrame:
+    """Total each year, with the risk group (1) and everyone else (0) kept apart."""
+    out = (
+        add_risk_group(rows)
+        .groupby(["year", "risk_group"], as_index=False)[
+            ["exposure", "claims", "premium", "incurred"]
+        ]
+        .sum()
+    )
+    return out.assign(
+        claims_per_100=100 * out["claims"] / out["exposure"],
+        loss_ratio=out["incurred"] / out["premium"],
+    )
+
+
+def risk_group_history() -> pd.DataFrame:
+    return summarise(run(HISTORY_SQL))

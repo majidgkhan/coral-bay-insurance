@@ -14,7 +14,6 @@ from coral_bay.risk.frequency import (
     INTERACTION_FORMULA,
     RISK_GROUP_FORMULA,
     TEST_YEAR,
-    actual_vs_expected,
     fit_glm,
     load_table,
     poisson_deviance,
@@ -125,47 +124,72 @@ def lift_table(df: pd.DataFrame, expected, bands: int = 10) -> pd.DataFrame:
     )
 
 
-def main() -> None:
-    table = load_table()
+def compare_models(table: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame, dict]:
+    """Train every model on the earlier years and predict the test year.
+
+    Returns the test rows, one column of expected claims per model, and the
+    LightGBM settings that were chosen.
+    """
     history = table[table["year"] < TEST_YEAR]
     test = table[table["year"] == TEST_YEAR]
-
     settings, rounds, error = choose_settings(history)
-    print(
-        f"Chosen on {VALIDATION_YEAR}: {settings}, {rounds} trees (error {error:.4f})"
+    expected = pd.DataFrame(
+        {
+            "Same rate for everyone": average_rate(history) * test["exposure"],
+            "GLM": predict(fit_glm(history), test),
+            "GLM + age x car value": predict(
+                fit_glm(history, INTERACTION_FORMULA), test
+            ),
+            "GLM + risk group": predict(fit_glm(history, RISK_GROUP_FORMULA), test),
+            "LightGBM": fit_boosted(history, settings, rounds).predict(test),
+        },
+        index=test.index,
+    )
+    return test, expected, settings | {"trees": rounds, "validation_error": error}
+
+
+def model_summary(test: pd.DataFrame, expected: pd.DataFrame) -> pd.DataFrame:
+    """One row per model: its error, and the claims it expected for the risk group."""
+    in_group = test["risk_group"] == 1
+    return pd.DataFrame(
+        {
+            "model": expected.columns,
+            "error": [poisson_deviance(test["claims"], expected[m]) for m in expected],
+            "risk_group_claims": [expected.loc[in_group, m].sum() for m in expected],
+        }
     )
 
-    expected = {
-        "Same rate for everyone": average_rate(history) * test["exposure"],
-        "GLM": predict(fit_glm(history), test),
-        "GLM + age x car value": predict(fit_glm(history, INTERACTION_FORMULA), test),
-        "GLM + risk group": predict(fit_glm(history, RISK_GROUP_FORMULA), test),
-        "LightGBM": fit_boosted(history, settings, rounds).predict(test),
-    }
 
-    in_group = test["risk_group"] == 1
-    actual = test.loc[in_group, "claims"].sum()
+def worst_groups(test: pd.DataFrame, expected: pd.DataFrame) -> pd.DataFrame:
+    """The 10 groups the plain GLM underestimates most: actual / expected, by model."""
+    keys = ["age_band", "value_band", "region"]
+    models = [m for m in expected if m != "Same rate for everyone"]
+    totals = (
+        test[[*keys, "exposure", "claims"]]
+        .join(expected[models])
+        .groupby(keys, as_index=False)
+        .sum()
+    )
+    ratios = totals.assign(**{m: totals["claims"] / totals[m] for m in models})
+    return ratios[ratios["exposure"] >= 30].nlargest(10, "GLM")
+
+
+def main() -> None:
+    test, expected, chosen = compare_models(load_table())
+    print(f"LightGBM settings, chosen on {VALIDATION_YEAR}: {chosen}")
+
+    actual = test.loc[test["risk_group"] == 1, "claims"].sum()
     print(f"\n{TEST_YEAR} results: error (lower is better), and expected claims")
     print(f"for the risk group, which really had {actual} claims")
-    for name, values in expected.items():
-        error = poisson_deviance(test["claims"], values)
-        print(f"  {name:<24}{error:.5f}  {values[in_group.to_numpy()].sum():>5.0f}")
+    summary = model_summary(test, expected)
+    print(summary.round({"error": 5, "risk_group_claims": 0}).to_string(index=False))
 
-    for name in list(expected)[1:]:
+    for name in expected.columns[1:]:
         print(f"\nLift table: {name}")
         print(lift_table(test, expected[name]).round(3).to_string(index=False))
 
-    # The groups the plain GLM underestimates most, with every model's actual / expected ratio
-    keys = ["age_band", "value_band", "region"]
-    groups = None
-    for name in list(expected)[1:]:
-        one = actual_vs_expected(test.assign(expected=expected[name]), keys)
-        if groups is None:
-            groups = one[[*keys, "exposure", "claims"]]
-        groups = groups.assign(**{name: one["ratio"]})
-    worst = groups[groups["exposure"] >= 30].nlargest(10, "GLM")
     print("\nGroups the GLM underestimates most: actual / expected claims, by model")
-    print(worst.round(2).to_string(index=False))
+    print(worst_groups(test, expected).round(2).to_string(index=False))
 
 
 if __name__ == "__main__":
