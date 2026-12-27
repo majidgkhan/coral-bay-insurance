@@ -12,7 +12,12 @@ from itertools import product
 import numpy as np
 import pandas as pd
 
-from coral_bay.risk.frequency import TEST_YEAR, predict
+from coral_bay.risk.frequency import (
+    TEST_YEAR,
+    add_bands,
+    add_risk_group,
+    predict,
+)
 from coral_bay.risk.portfolio import Assumptions, add_prices
 from coral_bay.risk.severity import Models, fit_models, load_claims, load_vehicles
 
@@ -43,7 +48,11 @@ class Plan:
 
 
 def make_plan(
-    cars: pd.DataFrame, everyone: float = 0.0, cap: float = np.inf, phase: float = 1.0
+    cars: pd.DataFrame,
+    everyone: float = 0.0,
+    cap: float = np.inf,
+    phase: float = 1.0,
+    risk_group_only: bool = False,
 ) -> Plan:
     """Raise everyone by a little, and loss-making cars towards the walk-away price.
 
@@ -51,23 +60,78 @@ def make_plan(
     does not cost anything. phase is the part of the increase applied so far.
     """
     needed = (cars["walk_away_price"] / cars["premium"] - 1).to_numpy()
-    losing = (cars["expected_profit"] < 0).to_numpy()
-    fix = np.where(losing, np.minimum(needed, cap), 0.0)
+    fix = np.where(chosen(cars, risk_group_only), np.minimum(needed, cap), 0.0)
     return Plan(np.maximum(fix, everyone) * phase, np.zeros(len(cars), bool))
 
 
-def standard_plans(cars: pd.DataFrame) -> dict[str, Plan]:
+def chosen(cars: pd.DataFrame, risk_group_only: bool = False) -> np.ndarray:
+    """Cars expected to lose money, or only those of them in the risk group."""
     losing = (cars["expected_profit"] < 0).to_numpy()
+    return losing & (cars["risk_group"] == 1).to_numpy() if risk_group_only else losing
+
+
+def is_protected(
+    cars: pd.DataFrame, plan: Plan, market: Market, assume: Assumptions
+) -> bool:
+    """True if we can afford to lose everyone the plan touches.
+
+    No profitable car may be touched, and profit must hold up even if they all leave.
+    Checking profit alone is not enough: losing every customer "beats" a loss too.
+    """
+    touched = (plan.change > 0) | plan.removed
+    if (touched & ~chosen(cars)).any():
+        return False
+    nobody = replace(market, accept_10=0.0)
+    nothing = Plan(np.zeros(len(cars)), np.zeros(len(cars), bool))
+    worst = outcome(cars, plan, nobody, assume)["profit"]
+    return bool(worst >= outcome(cars, nothing, market, assume)["profit"])
+
+
+def standard_plans(cars: pd.DataFrame) -> dict[str, Plan]:
     none = np.zeros(len(cars))
     return {
         "Do nothing": Plan(none, np.zeros(len(cars), bool)),
-        "Remove loss-making cars": Plan(none, losing),
-        "Walk-away price": make_plan(cars),
+        "Remove risk group": Plan(none, chosen(cars, risk_group_only=True)),
+        "Remove loss-making cars": Plan(none, chosen(cars)),
+        "Walk-away price: risk group": make_plan(cars, risk_group_only=True),
+        "Walk-away price: all loss-making": make_plan(cars),
         "Walk-away price, phased: year 1": make_plan(cars, phase=0.5),
         "Increase capped at 25%": make_plan(cars, cap=0.25),
         "Undo the 10% cut for all": make_plan(cars, everyone=UNDO_CUT, cap=0.0),
         "Undo the cut + walk-away price": make_plan(cars, everyone=UNDO_CUT),
     }
+
+
+def renewal_list(
+    vehicles: pd.DataFrame, models: Models, assume: Assumptions, **settings
+) -> pd.DataFrame:
+    """The action list: every active policy whose price the plan would change.
+
+    Each car is priced for its next full year, when the driver is a year older.
+    """
+    now = vehicles[(vehicles["year"] == TEST_YEAR) & (vehicles["status"] == "active")]
+    nxt = now.assign(
+        driver_age=now["driver_age"] + 1,
+        premium=now["premium"] / now["exposure"],
+        exposure=1.0,
+    )
+    cars = add_prices(add_risk_group(add_bands(nxt)), models, assume)
+    change = make_plan(cars, **settings).change
+    out = pd.DataFrame(
+        {
+            "policy_id": cars["policy_id"],
+            "vehicle_id": cars["vehicle_id"],
+            "region": cars["region"],
+            "age_at_renewal": cars["driver_age"],
+            "car_value": cars["sum_insured"],
+            "risk_group": np.where(cars["risk_group"] == 1, "yes", "no"),
+            "price_now": cars["premium"].round(2),
+            "expected_claims_cost": cars["expected"].round(2),
+            "new_price": (cars["premium"] * (1 + change)).round(2),
+            "change_percent": (100 * change).round(1),
+        }
+    )
+    return out[change > 0].sort_values("change_percent", ascending=False)
 
 
 def profit_of(

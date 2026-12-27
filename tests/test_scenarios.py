@@ -11,8 +11,10 @@ from coral_bay.risk.scenarios import (
     Market,
     best_plan,
     compare,
+    is_protected,
     make_plan,
     outcome,
+    renewal_list,
     simulate,
     standard_plans,
 )
@@ -24,7 +26,7 @@ def cars(n=1):
     """A good car (loss ratio 0.5) and a bad one (1.4), both paying 100, n times over."""
     df = pd.DataFrame(
         {"exposure": 1.0, "premium": 100.0, "expected": [50.0, 140.0] * n}
-    )
+    ).assign(risk_group=0)
     return df.assign(
         expected_profit=0.75 * df["premium"] - df["expected"],
         walk_away_price=df["expected"] / 0.70,
@@ -52,7 +54,9 @@ def test_profit_by_hand():
     assert table.loc["Do nothing", "profit"] == pytest.approx(25 - 65)
     assert table.loc["Remove loss-making cars", "profit"] == pytest.approx(25)
     # The bad car now pays 200: 200 - 140 claims - 50 expenses = 10, the 5% target
-    assert table.loc["Walk-away price", "profit"] == pytest.approx(25 + 10)
+    assert table.loc["Walk-away price: all loss-making", "profit"] == pytest.approx(
+        25 + 10
+    )
 
 
 def test_walk_away_price_is_never_worse_than_removing():
@@ -61,7 +65,10 @@ def test_walk_away_price_is_never_worse_than_removing():
     for share in (0.0, 0.3, 0.7, 1.0):
         table = compare(cars(), plans, Market(accept_10=share), ASSUME)
         profit = table.set_index("plan")["profit"]
-        assert profit["Walk-away price"] >= profit["Remove loss-making cars"] - 1e-9
+        assert (
+            profit["Walk-away price: all loss-making"]
+            >= profit["Remove loss-making cars"] - 1e-9
+        )
         assert profit["Remove loss-making cars"] > profit["Do nothing"]
 
 
@@ -69,7 +76,9 @@ def test_the_promise_can_break_when_only_costly_drivers_accept():
     plans = standard_plans(cars())
     market = Market(accept_10=1.0, adverse=0.20)
     profit = compare(cars(), plans, market, ASSUME).set_index("plan")["profit"]
-    assert profit["Walk-away price"] < profit["Remove loss-making cars"]
+    assert (
+        profit["Walk-away price: all loss-making"] < profit["Remove loss-making cars"]
+    )
 
 
 def test_fixed_expenses_stay_when_customers_leave():
@@ -98,3 +107,45 @@ def test_simulated_average_matches_the_expected_result(monkeypatch):
     expected = compare(df, plans, market, ASSUME).set_index("plan")["profit"]
     premium = df["premium"].sum()
     assert np.allclose(years.mean() / premium, expected / premium, atol=0.01)
+
+
+def test_risk_group_only_leaves_other_loss_making_cars_alone():
+    df = pd.concat([cars(), cars().assign(risk_group=1)], ignore_index=True)
+    plan = make_plan(df, risk_group_only=True)
+    assert plan.change == pytest.approx([0, 0, 0, 1.0])
+
+
+def test_renewal_list_prices_the_next_year_at_the_renewal_age(monkeypatch):
+    vehicles = pd.DataFrame(
+        {
+            "policy_id": ["turns 25", "stays young", "ended"],
+            "vehicle_id": ["a", "b", "c"],
+            "status": ["active", "active", "lapsed"],
+            "year": 2026,
+            "driver_age": [24, 20, 20],
+            "sum_insured": 400_000.0,
+            "region": "Chaguanas",
+            "usage": "private",
+            "exposure": 0.5,
+            "premium": 50.0,
+        }
+    )
+    monkeypatch.setattr(
+        "coral_bay.risk.portfolio.expected_cost",
+        lambda df, *models: 50.0 + 90.0 * df["risk_group"],
+    )
+    out = renewal_list(vehicles, (), ASSUME)
+    assert list(out["policy_id"]) == ["stays young"]
+    row = out.iloc[0]
+    assert (row["price_now"], row["new_price"]) == (100, 200)
+    assert (row["age_at_renewal"], row["change_percent"]) == (21, 100)
+
+
+def test_a_plan_that_risks_profitable_customers_is_not_protected():
+    df, market = cars(), Market()
+    assert is_protected(df, make_plan(df), market, ASSUME)
+    assert is_protected(
+        df, standard_plans(df)["Remove loss-making cars"], market, ASSUME
+    )
+    # Today loses 40, so losing every customer (0) looks "better", but is no protection
+    assert not is_protected(df, make_plan(df, everyone=0.1), market, ASSUME)

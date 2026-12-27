@@ -138,11 +138,17 @@ def add_prices(
     vehicles: pd.DataFrame, models: Models, assume: Assumptions
 ) -> pd.DataFrame:
     """Expected cost, expected profit and the walk-away price of every row."""
-    cost = expected_cost(vehicles, *models)
+    return set_prices(
+        vehicles.assign(expected=expected_cost(vehicles, *models)), assume
+    )
+
+
+def set_prices(vehicles: pd.DataFrame, assume: Assumptions) -> pd.DataFrame:
+    """The part of add_prices that depends on the assumptions; needs expected cost."""
     return vehicles.assign(
-        expected=cost,
-        expected_profit=vehicles["premium"] * (1 - assume.expenses) - cost,
-        walk_away_price=cost / assume.target,
+        expected_profit=vehicles["premium"] * (1 - assume.expenses)
+        - vehicles["expected"],
+        walk_away_price=vehicles["expected"] / assume.target,
     )
 
 
