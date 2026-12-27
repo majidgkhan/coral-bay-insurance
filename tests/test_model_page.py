@@ -45,8 +45,10 @@ def tiny_warehouse(tmp_path, monkeypatch):
     build(tmp_path / "raw", tmp_path / "wh.duckdb")
     monkeypatch.setenv("CORAL_BAY_WAREHOUSE", str(tmp_path / "wh.duckdb"))
     st.cache_data.clear()  # never reuse another test's models
+    st.cache_resource.clear()
     yield
     st.cache_data.clear()
+    st.cache_resource.clear()
 
 
 def test_page_shows_results_and_switches_model(tiny_warehouse, monkeypatch):

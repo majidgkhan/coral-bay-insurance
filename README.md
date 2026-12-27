@@ -56,7 +56,7 @@ Models learn from 2024-2025 and are scored on 2026. LightGBM's settings were cho
 | `src/coral_bay/warehouse` | Builds a DuckDB warehouse (bronze, silver, gold) and runs quality checks |
 | `src/coral_bay/risk` | Claim frequency, LightGBM, claim severity and pure premium models |
 | `src/coral_bay/ai` | Turns a plain-English question into SQL, with guardrails |
-| `streamlit_app.py`, `pages` | The app: executive overview, Ask the data, Model results |
+| `streamlit_app.py`, `pages` | The app: executive overview, Ask the data, Model results, Price calculator |
 | `docs/data_model.md` | The tables and how they connect |
 
 **Ask the data** lets an AI write SQL, so every query is checked first. It must be a single

@@ -6,6 +6,8 @@ before expenses and profit.
 Run with:  uv run python -m coral_bay.risk.severity
 """
 
+from typing import Any, NamedTuple
+
 import numpy as np
 import pandas as pd
 import statsmodels.api as sm
@@ -85,6 +87,48 @@ def expected_cost(
     return predict(frequency, vehicles) * share * severity.predict(vehicles)
 
 
+class Models(NamedTuple):
+    """The three parts of the pure premium."""
+
+    frequency: Any  # claims per year
+    severity: Any  # cost of a claim that costs something
+    share: float  # share of claims that cost something
+
+
+def fit_models(claims: pd.DataFrame, vehicles: pd.DataFrame) -> Models:
+    """Learn all three parts from the years before the test year."""
+    past_claims = claims[claims["year"] < TEST_YEAR]
+    return Models(
+        fit_glm(vehicles[vehicles["year"] < TEST_YEAR], RISK_GROUP_FORMULA),
+        fit_severity(past_claims),
+        costing_share(past_claims),
+    )
+
+
+def estimate(
+    models: Models, driver_age: int, sum_insured: float, region: str, usage: str
+) -> dict:
+    """Expected claims, cost per claim and pure premium for one car insured for a year."""
+    car = pd.DataFrame(
+        {
+            "driver_age": [driver_age],
+            "sum_insured": [float(sum_insured)],
+            "region": [region],
+            "usage": [usage],
+            "exposure": [1.0],
+        }
+    )
+    car = add_risk_group(add_bands(car))
+    claims = float(predict(models.frequency, car).iloc[0])
+    pure_premium = float(expected_cost(car, *models).iloc[0])
+    return {
+        "claims_per_year": claims,
+        "cost_per_claim": pure_premium / claims,  # declined claims count as 0
+        "pure_premium": pure_premium,
+        "risk_group": bool(car["risk_group"].iloc[0]),
+    }
+
+
 def cost_table(vehicles: pd.DataFrame) -> pd.DataFrame:
     """Actual and expected cost and premium for the risk group (1) and the rest (0)."""
     out = vehicles.groupby("risk_group", as_index=False)[
@@ -124,14 +168,8 @@ def severity_check(claims: pd.DataFrame) -> tuple[dict, pd.DataFrame]:
 
 def price_check(claims: pd.DataFrame, vehicles: pd.DataFrame) -> pd.DataFrame:
     """Learn from the earlier years, then compare cost and premium in the test year."""
-    past_claims = claims[claims["year"] < TEST_YEAR]
     now = vehicles[vehicles["year"] == TEST_YEAR]
-    expected = expected_cost(
-        now,
-        fit_glm(vehicles[vehicles["year"] < TEST_YEAR], RISK_GROUP_FORMULA),
-        fit_severity(past_claims),
-        costing_share(past_claims),
-    )
+    expected = expected_cost(now, *fit_models(claims, vehicles))
     return cost_table(now.assign(expected=expected))
 
 
