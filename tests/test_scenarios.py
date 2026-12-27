@@ -12,7 +12,9 @@ from coral_bay.risk.scenarios import (
     Doubt,
     Market,
     add_other_policies,
+    bell_curves,
     best_plan,
+    cluster_plan,
     compare,
     is_protected,
     make_plan,
@@ -191,3 +193,21 @@ def test_doubt_widens_the_range_and_no_doubt_changes_nothing(monkeypatch):
     # Cost errors are 1 on average, so doing nothing keeps its average profit
     gap = unsure["Do nothing"].mean() - sure["Do nothing"].mean()
     assert abs(gap) / df["premium"].sum() < 0.03
+
+
+def test_cluster_plan_gives_each_cluster_its_own_treatment():
+    df = cars(4)  # good, bad, good, bad, ...
+    names = pd.Series(["fix", "fix", "raise", "raise", "stop", "stop", "keep", "keep"])
+    plan = cluster_plan(df, names, ["fix"], ["stop"], ["raise"], rise_by=0.05)
+    assert plan.change == pytest.approx([0, 1.0, 0.05, 0.05, 0, 0, 0, 0])
+    assert list(plan.removed) == [False] * 4 + [True] * 2 + [False] * 2
+    capped = cluster_plan(df, names, ["fix"], cap=0.25, everyone=0.10)
+    assert capped.change == pytest.approx([0.10, 0.25] + [0.10] * 6)
+
+
+def test_bell_curves_have_area_one_and_peak_near_the_average():
+    draws = np.random.default_rng(1).normal([20.0, -5.0], [5.0, 10.0], (4_000, 2))
+    bells = bell_curves(pd.DataFrame(draws, columns=["Plan", "Nothing"]))
+    for name, middle in (("Plan", 20), ("Nothing", -5)):
+        assert np.trapezoid(bells[name], bells["profit"]) == pytest.approx(1, abs=0.01)
+        assert bells.loc[bells[name].idxmax(), "profit"] == pytest.approx(middle, abs=3)

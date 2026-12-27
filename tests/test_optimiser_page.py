@@ -36,33 +36,71 @@ def number(metric) -> float:
     return float(metric.value.replace(",", ""))
 
 
+def text(app) -> str:
+    return " ".join(m.value for m in app.markdown)
+
+
+def open_tab(app, name):
+    app.session_state["view"] = name
+    app.run(timeout=60)
+    assert not app.exception
+
+
 def test_default_plan_is_protected_and_beats_today(app):
     today, plan, nobody = (number(m) for m in app.metric[:3])
+    assert app.multiselect(key="walk_Region").value == ["Risk group"]
     assert plan > today
     assert nobody > today
-    assert "Protected" in app.success[0].value
+    assert len(app.success) == 1
 
 
 def test_raising_everyone_is_not_protected(app):
-    app.segmented_control(key="who").set_value("Nobody")
+    app.multiselect(key="walk_Region").set_value([])
     app.slider(key="everyone").set_value(10).run(timeout=60)
     assert not app.exception
-    assert "Not protected" in app.warning[0].value
+    assert len(app.warning) == 1
 
 
-def test_doing_nothing_changes_no_prices(app):
-    app.segmented_control(key="who").set_value("Nobody").run(timeout=60)
-    assert not app.exception
+def test_choosing_no_clusters_changes_nothing(app):
+    app.multiselect(key="walk_Region").set_value([]).run(timeout=60)
     assert app.metric[0].value == app.metric[1].value
-    assert "**0 cars**" in " ".join(m.value for m in app.markdown)
+    assert not app.success
+    assert not app.warning
+    open_tab(app, "Action list")
+    assert "**0 cars**" in text(app)
+
+
+def test_stopping_a_cluster_removes_its_customers(app):
+    app.multiselect(key="walk_Region").set_value([])
+    app.multiselect(key="stop_Region").set_value(["Arima"]).run(timeout=60)
+    assert not app.exception
+    assert number(app.metric[3]) < 60
+    open_tab(app, "Action list")
+    listed = app.dataframe[-1].value
+    assert set(listed["region"]) == {"Arima"}
+    assert set(listed["action"]) == {"Do not renew"}
+
+
+@pytest.mark.parametrize("by", ["Age and car value", "Vehicle use"])
+def test_other_ways_to_group(app, by):
+    before = app.metric[1].value
+    app.segmented_control(key="by").set_value(by).run(timeout=60)
+    assert not app.exception
+    assert app.metric[1].value == before  # the default plan is the same customers
+
+
+def test_statement_matches_the_headline(app):
+    today, plan = app.metric[0].value, app.metric[1].value
+    open_tab(app, "Financial statement")
+    result = app.table[0].value.loc["**Underwriting result**"]
+    bracket = lambda x: f"**({x[1:]})**" if x.startswith("-") else f"**{x}**"
+    assert result["No change (expected)"] == bracket(today)
+    assert result["Your plan (expected)"] == bracket(plan)
 
 
 def test_simulation_runs(app):
-    before = len(app.dataframe)
-    app.button(key="simulate").click().run(timeout=60)
-    assert not app.exception
-    assert len(app.dataframe) == before + 1
-    assert "Out of 1,000 imagined years" in " ".join(m.value for m in app.markdown)
+    open_tab(app, "Risk")
+    assert "Out of 1,000 imagined years" in text(app)
 
 
 def test_page_explains_when_there_are_too_few_claims(tiny_warehouse):  # noqa: F811
@@ -77,8 +115,8 @@ def test_action_list_shows_other_policies(tiny_warehouse, app, monkeypatch):  # 
         "add_other_policies",
         lambda a: a.assign(other_policies=["home"] + ["none"] * (len(a) - 1)),
     )
-    app.run(timeout=60)
-    assert "For **1** of them" in " ".join(m.value for m in app.markdown)
+    open_tab(app, "Action list")
+    assert "For **1** of them" in text(app)
     app.toggle(key="only_other").set_value(True).run(timeout=60)
     assert not app.exception
     assert list(app.dataframe[-1].value["other_policies"]) == ["home"]

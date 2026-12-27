@@ -201,6 +201,59 @@ def group_table(
     return out.sort_values("loss_ratio_before", ascending=False).reset_index(drop=True)
 
 
+RISK_CLUSTER = "Risk group"
+CLUSTER_BY = ["Region", "Age and car value", "Vehicle use"]
+
+
+def cluster_names(df: pd.DataFrame, by: str = "Region") -> pd.Series:
+    """The cluster of every car. The risk group is always a cluster of its own.
+
+    Left inside its regions, it would make good customers there look unprofitable.
+    """
+    if by == "Region":
+        names = df["region"].astype(str)
+    elif by == "Vehicle use":
+        names = df["usage"].astype(str).str.capitalize()
+    else:
+        ages = pd.cut(
+            df["driver_age"],
+            [0, 25, 40, 60, np.inf],
+            right=False,
+            labels=["Under 25", "25 to 39", "40 to 59", "60 or over"],
+        )
+        values = pd.cut(
+            df["sum_insured"],
+            [0, 150_000, 250_000, np.inf],
+            right=False,
+            labels=["low value car", "mid value car", "high value car"],
+        )
+        names = ages.astype(str) + ", " + values.astype(str)
+    return names.mask(df["risk_group"] == 1, RISK_CLUSTER)
+
+
+def cluster_table(
+    vehicles: pd.DataFrame, names: pd.Series, assume: Assumptions
+) -> pd.DataFrame:
+    """Actual profit of each cluster, before and in the test year, best first."""
+
+    def period(rows: pd.Series) -> pd.DataFrame:
+        cols = vehicles.loc[rows, ["exposure", "premium", "incurred"]]
+        out = cols.groupby(names[rows]).sum()
+        out["profit"] = out["premium"] * (1 - assume.expenses) - out["incurred"]
+        return out.assign(margin=out["profit"] / out["premium"])
+
+    now = period(vehicles["year"] == TEST_YEAR)
+    before = period(vehicles["year"] < TEST_YEAR).reindex(now.index)
+    out = now.assign(margin_before=before["margin"])
+    # One good or bad year can be luck, so both periods must agree
+    out["status"] = "Mixed"
+    out.loc[(out["margin"] > 0) & (out["margin_before"] > 0), "status"] = "Profitable"
+    out.loc[(out["margin"] < 0) & (out["margin_before"] < 0), "status"] = "Loss-making"
+    return (
+        out.rename_axis("cluster").sort_values("profit", ascending=False).reset_index()
+    )
+
+
 def main() -> None:
     claims, vehicles = load_claims(), load_vehicles()
     assume = Assumptions()

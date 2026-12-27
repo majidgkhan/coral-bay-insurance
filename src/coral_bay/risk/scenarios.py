@@ -6,6 +6,7 @@ Acceptance is therefore an assumption (see Market) that the user should vary.
 Run with:  uv run python -m coral_bay.risk.scenarios
 """
 
+from collections.abc import Callable, Collection
 from dataclasses import dataclass, replace
 from itertools import product
 
@@ -86,6 +87,27 @@ def make_plan(
     return Plan(np.maximum(fix, everyone) * phase, np.zeros(len(cars), bool))
 
 
+def cluster_plan(
+    cars: pd.DataFrame,
+    names: pd.Series,
+    walk_away: Collection[str] = (),
+    stop: Collection[str] = (),
+    rise: Collection[str] = (),
+    rise_by: float = 0.0,
+    everyone: float = 0.0,
+    cap: float = np.inf,
+) -> Plan:
+    """A plan made by choosing clusters. If a car gets several increases, the largest wins.
+
+    In a walk-away cluster only the cars expected to lose money are repriced.
+    """
+    fix = make_plan(cars, everyone, cap).change
+    fix = np.where(names.isin(list(walk_away)), fix, everyone)
+    change = np.maximum(fix, np.where(names.isin(list(rise)), rise_by, 0.0))
+    removed = names.isin(list(stop)).to_numpy()
+    return Plan(np.where(removed, 0.0, change), removed)
+
+
 def chosen(cars: pd.DataFrame, risk_group_only: bool = False) -> np.ndarray:
     """Cars expected to lose money, or only those of them in the risk group."""
     losing = (cars["expected_profit"] < 0).to_numpy()
@@ -125,9 +147,12 @@ def standard_plans(cars: pd.DataFrame) -> dict[str, Plan]:
 
 
 def renewal_list(
-    vehicles: pd.DataFrame, models: Models, assume: Assumptions, **settings
+    vehicles: pd.DataFrame,
+    models: Models,
+    assume: Assumptions,
+    planner: Callable[[pd.DataFrame], Plan] = make_plan,
 ) -> pd.DataFrame:
-    """The action list: every car on an active policy whose price the plan would change.
+    """The action list: every car on an active policy that the plan would change.
 
     Each car is priced for its next full year, when the driver is a year older.
     """
@@ -138,9 +163,11 @@ def renewal_list(
         exposure=1.0,
     )
     cars = add_prices(add_risk_group(add_bands(nxt)), models, assume)
-    change = make_plan(cars, **settings).change
+    plan = planner(cars)
+    change, removed = plan.change, plan.removed
     out = pd.DataFrame(
         {
+            "action": np.where(removed, "Do not renew", "New price"),
             "policy_id": cars["policy_id"],
             "vehicle_id": cars["vehicle_id"],
             "region": cars["region"],
@@ -149,11 +176,15 @@ def renewal_list(
             "risk_group": np.where(cars["risk_group"] == 1, "yes", "no"),
             "price_now": cars["premium"].round(2),
             "expected_claims_cost": cars["expected"].round(2),
-            "new_price": (cars["premium"] * (1 + change)).round(2),
-            "change_percent": (100 * change).round(1),
+            "new_price": (cars["premium"] * (1 + change)).round(2).mask(removed),
+            "change_percent": pd.Series(100 * change, cars.index)
+            .round(1)
+            .mask(removed),
         }
     )
-    return out[change > 0].sort_values("change_percent", ascending=False)
+    return out[(change > 0) | removed].sort_values(
+        "change_percent", ascending=False, na_position="first"
+    )
 
 
 def add_other_policies(actions: pd.DataFrame) -> pd.DataFrame:
@@ -282,6 +313,25 @@ def simulate(
             claims = (cost * extra)[stays].sum()
             profits[year, i] = profit_of(premium, claims, today.sum(), market, assume)
     return pd.DataFrame(profits, columns=list(plans))
+
+
+def bell_curves(years: pd.DataFrame, points: int = 160) -> pd.DataFrame:
+    """A smooth curve of how often each profit came up, one column per plan.
+
+    This is the real shape of the simulated years (a kernel density estimate), not a
+    normal curve forced onto them. The area under each curve is 1.
+    """
+    spread = years.std().max()
+    grid = np.linspace(
+        years.min().min() - spread / 2, years.max().max() + spread / 2, points
+    )
+    out = pd.DataFrame({"profit": grid})
+    for name in years:
+        x = years[name].to_numpy()
+        width = max(1.06 * x.std() * len(x) ** -0.2, 1e-9)  # Silverman's rule
+        z = (grid[:, None] - x) / width
+        out[name] = np.exp(-(z**2) / 2).mean(axis=1) / (width * np.sqrt(2 * np.pi))
+    return out
 
 
 def load_cars(models: Models, vehicles: pd.DataFrame, assume: Assumptions):

@@ -8,6 +8,8 @@ from coral_bay.risk.portfolio import (
     add_prices,
     assign_groups,
     choose_action,
+    cluster_names,
+    cluster_table,
     describe_groups,
     fit_groups,
     group_table,
@@ -94,3 +96,35 @@ def test_one_bad_period_is_not_enough(data):
 )
 def test_actions(change, action):
     assert choose_action(change) == action
+
+
+@pytest.mark.parametrize("by", ["Region", "Age and car value", "Vehicle use"])
+def test_clusters_add_up_and_keep_the_risk_group_apart(data, by):
+    _, vehicles = data
+    names = cluster_names(vehicles, by)
+    assert ((names == "Risk group") == (vehicles["risk_group"] == 1)).all()
+    table = cluster_table(vehicles, names, Assumptions())
+    now = vehicles[vehicles["year"] == 2026]
+    assert table["profit"].sum() == pytest.approx(
+        0.75 * now["premium"].sum() - now["incurred"].sum()
+    )
+    assert table["profit"].is_monotonic_decreasing
+    assert table.set_index("cluster").loc["Risk group", "status"] == "Loss-making"
+
+
+def test_a_cluster_must_make_money_in_both_periods_to_be_profitable():
+    df = pd.DataFrame(
+        {
+            "year": [2025, 2026] * 3,
+            "exposure": 1.0,
+            "premium": 100.0,
+            "incurred": [50.0, 50.0, 50.0, 90.0, 90.0, 90.0],
+        }
+    )
+    names = pd.Series(["good", "good", "changed", "changed", "bad", "bad"])
+    status = cluster_table(df, names, Assumptions()).set_index("cluster")["status"]
+    assert status.to_dict() == {
+        "good": "Profitable",
+        "changed": "Mixed",
+        "bad": "Loss-making",
+    }
