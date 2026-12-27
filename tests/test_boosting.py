@@ -4,7 +4,7 @@ import pytest
 
 from coral_bay.risk import boosting
 from coral_bay.risk.boosting import choose_settings, fit_boosted, lift_table
-from coral_bay.risk.frequency import add_bands, fit_glm, predict
+from coral_bay.risk.frequency import INTERACTION_FORMULA, add_bands, fit_glm, predict
 
 SETTINGS = {"num_leaves": 8, "min_data_in_leaf": 200}
 
@@ -48,6 +48,13 @@ def test_lightgbm_finds_a_combination_the_glm_misses():
     glm = predict(fit_glm(df), risky).sum()
     assert boosted == pytest.approx(actual, rel=0.02)
     assert glm < 0.95 * actual
+
+
+def test_glm_with_the_interaction_also_finds_the_combination():
+    df = sample()
+    risky = df[(df["driver_age"] < 25) & (df["sum_insured"] > 300_000)]
+    expected = predict(fit_glm(df, INTERACTION_FORMULA), risky).sum()
+    assert expected == pytest.approx(risky["claims"].sum(), rel=0.02)
 
 
 def test_choosing_settings_refuses_the_test_year():

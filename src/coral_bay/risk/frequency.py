@@ -16,6 +16,8 @@ AGE_BANDS = [0, 21, 25, 30, 40, 50, 60, 70, 200]
 VALUE_BANDS = [0, 100_000, 200_000, 300_000, 400_000, float("inf")]
 
 FORMULA = "claims ~ C(age_band) + C(value_band) + C(region) + C(usage)"
+# "*" instead of "+": the effect of age may now be different for each car value band
+INTERACTION_FORMULA = "claims ~ C(age_band) * C(value_band) + C(region) + C(usage)"
 
 # One row = one insured vehicle, on one policy, in one calendar year.
 # Claims are counted first and joined second, so vehicles with no claims are kept as 0.
@@ -55,14 +57,14 @@ def load_table() -> pd.DataFrame:
     return add_bands(run(TABLE_SQL))
 
 
-def fit_glm(train: pd.DataFrame):
+def fit_glm(train: pd.DataFrame, formula: str = FORMULA):
     """Poisson GLM: the standard insurance model for counting claims.
 
     The offset tells the model that a car insured for half a year
     had only half the chance to claim.
     """
     return smf.glm(
-        FORMULA,
+        formula,
         data=train,
         family=sm.families.Poisson(),
         offset=np.log(train["exposure"]),

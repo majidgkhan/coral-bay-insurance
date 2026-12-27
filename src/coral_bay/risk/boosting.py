@@ -11,6 +11,7 @@ import numpy as np
 import pandas as pd
 
 from coral_bay.risk.frequency import (
+    INTERACTION_FORMULA,
     TEST_YEAR,
     actual_vs_expected,
     fit_glm,
@@ -135,6 +136,7 @@ def main() -> None:
 
     test = test.assign(
         glm=predict(fit_glm(history), test),
+        glm_interaction=predict(fit_glm(history, INTERACTION_FORMULA), test),
         lightgbm=fit_boosted(history, settings, rounds).predict(test),
     )
     flat = average_rate(history) * test["exposure"]
@@ -145,10 +147,13 @@ def main() -> None:
         f"  GLM:                    {poisson_deviance(test['claims'], test['glm']):.5f}"
     )
     print(
+        f"  GLM + age x car value:  {poisson_deviance(test['claims'], test['glm_interaction']):.5f}"
+    )
+    print(
         f"  LightGBM:               {poisson_deviance(test['claims'], test['lightgbm']):.5f}"
     )
 
-    for name in ["glm", "lightgbm"]:
+    for name in ["glm", "glm_interaction", "lightgbm"]:
         print(f"\nLift table: {name}")
         print(lift_table(test, test[name]).round(3).to_string(index=False))
 
@@ -167,7 +172,9 @@ def main() -> None:
     print("\nAll drivers under 25 with cars worth 300,000 or more")
     print(
         f"  Actual claims {young['claims'].sum()}, "
-        f"GLM {young['glm'].sum():.0f}, LightGBM {young['lightgbm'].sum():.0f}"
+        f"GLM {young['glm'].sum():.0f}, "
+        f"GLM + age x car value {young['glm_interaction'].sum():.0f}, "
+        f"LightGBM {young['lightgbm'].sum():.0f}"
     )
 
 
