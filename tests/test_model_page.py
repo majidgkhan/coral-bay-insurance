@@ -68,7 +68,7 @@ def test_page_shows_results_and_switches_model(tiny_warehouse, monkeypatch):
     actual = table.query("year == 2026 and risk_group == 1")["claims"].sum()
     assert app.metric[0].value == f"{actual:,}"
     headings = [s.value for s in app.subheader]
-    assert "How much does a claim cost?" in headings
+    assert "Severity model: how much does a claim cost?" in headings
     assert "Does the price cover the claims?" in headings
     assert "What kind of claims do they have?" in " ".join(
         m.value for m in app.markdown

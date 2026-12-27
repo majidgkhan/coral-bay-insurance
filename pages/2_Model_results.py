@@ -194,7 +194,7 @@ st.echarts_chart(
 )
 
 # --- The cost of a claim ---
-st.subheader("How much does a claim cost?")
+st.subheader("Severity model: how much does a claim cost?")
 error_before, error_after = cost_errors.values()
 st.caption(
     f"Average cost per claim in {TEST_YEAR}, leaving out declined claims. The severity "
