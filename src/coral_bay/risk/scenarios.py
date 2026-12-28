@@ -45,6 +45,8 @@ class Market:
     adverse: float = 0.0  # extra claims cost of those who accept an increase
     claims_shock: float = 0.0  # all claims cost this much more than expected
     fixed_share: float = 0.0  # share of expenses that stay when customers leave
+    win_cost: float = 0.15  # one-off cost of winning a customer, share of their premium
+    new_claims: float = 0.10  # extra claims cost of new customers
 
     def accepted(self, change: np.ndarray) -> np.ndarray:
         """Share who stay. Two 10% increases lose as many as one 20% increase."""
@@ -60,14 +62,24 @@ class Doubt:
     claims: float = 0.10  # error in all expected claims costs (one std. dev.)
     risk_group: float = 0.10  # further error for the risk group (one std. dev.)
     adverse: float = 0.20  # extra cost of those who accept: anything from 0 to this
+    new_claims: float = 0.10  # extra cost of new customers: this much either way
 
 
 @dataclass(frozen=True)
 class Plan:
-    """A price change for every car, and which cars are not renewed at all."""
+    """A price change for every car, which cars are not renewed, and any growth.
+
+    growth is how many new customers like this one we win: 0.1 means one for every ten.
+    They pay the plan's price.
+    """
 
     change: np.ndarray
     removed: np.ndarray
+    growth: np.ndarray | None = None
+
+    @property
+    def new_share(self) -> np.ndarray:
+        return np.zeros(len(self.change)) if self.growth is None else self.growth
 
 
 def make_plan(
@@ -96,16 +108,20 @@ def cluster_plan(
     rise_by: float = 0.0,
     everyone: float = 0.0,
     cap: float = np.inf,
+    grow: Collection[str] = (),
+    grow_by: float = 0.0,
 ) -> Plan:
     """A plan made by choosing clusters. If a car gets several increases, the largest wins.
 
-    In a walk-away cluster only the cars expected to lose money are repriced.
+    In a walk-away cluster only the cars expected to lose money are repriced. A cluster
+    that is stopped does not grow.
     """
     fix = make_plan(cars, everyone, cap).change
     fix = np.where(names.isin(list(walk_away)), fix, everyone)
     change = np.maximum(fix, np.where(names.isin(list(rise)), rise_by, 0.0))
     removed = names.isin(list(stop)).to_numpy()
-    return Plan(np.where(removed, 0.0, change), removed)
+    growth = np.where(names.isin(list(grow)) & ~removed, grow_by, 0.0)
+    return Plan(np.where(removed, 0.0, change), removed, growth)
 
 
 def chosen(cars: pd.DataFrame, risk_group_only: bool = False) -> np.ndarray:
@@ -117,7 +133,7 @@ def chosen(cars: pd.DataFrame, risk_group_only: bool = False) -> np.ndarray:
 def is_protected(
     cars: pd.DataFrame, plan: Plan, market: Market, assume: Assumptions
 ) -> bool:
-    """True if we can afford to lose everyone the plan touches.
+    """True if we can afford to lose everyone the plan touches, and win nobody new.
 
     No profitable car may be touched, and profit must hold up even if they all leave.
     Checking profit alone is not enough: losing every customer "beats" a loss too.
@@ -127,7 +143,9 @@ def is_protected(
         return False
     nobody = replace(market, accept_10=0.0)
     nothing = Plan(np.zeros(len(cars)), np.zeros(len(cars), bool))
-    worst = outcome(cars, plan, nobody, assume)["profit"]
+    if outcome(cars, plan, market, assume)["new_profit"] < 0:
+        return False
+    worst = outcome(cars, replace(plan, growth=None), nobody, assume)["profit"]
     return bool(worst >= outcome(cars, nothing, market, assume)["profit"])
 
 
@@ -196,12 +214,20 @@ def add_other_policies(actions: pd.DataFrame) -> pd.DataFrame:
 
 
 def profit_of(
-    premium: float, claims: float, today: float, market: Market, assume: Assumptions
+    premium: float,
+    claims: float,
+    today: float,
+    market: Market,
+    assume: Assumptions,
+    new_premium: float = 0.0,
 ) -> float:
-    """Premium less claims and expenses. Fixed expenses stay at today's level."""
+    """Premium less claims and expenses. Fixed expenses stay at today's level.
+
+    new_premium is the part of the premium that comes from customers just won.
+    """
     fixed = assume.expenses * market.fixed_share * today
     variable = assume.expenses * (1 - market.fixed_share) * premium
-    return premium - claims - fixed - variable
+    return premium - claims - fixed - variable - market.win_cost * new_premium
 
 
 def outcome(
@@ -215,12 +241,22 @@ def outcome(
     cost = cars["expected"].to_numpy() * extra * (1 + market.claims_shock)
     claims = (stay * cost).sum()
     exposure = cars["exposure"].to_numpy()
+
+    new_premium = (plan.new_share * today * (1 + plan.change)).sum()
+    new_cost = cars["expected"].to_numpy() * (1 + market.new_claims)
+    new_claims = (plan.new_share * new_cost).sum() * (1 + market.claims_shock)
+    before = profit_of(premium, claims, today.sum(), market, assume)
+    premium, claims = premium + new_premium, claims + new_claims
+    profit = profit_of(premium, claims, today.sum(), market, assume, new_premium)
     return {
         "premium": premium,
         "claims": claims,
         "loss_ratio": claims / premium if premium else np.nan,
-        "profit": profit_of(premium, claims, today.sum(), market, assume),
+        "profit": profit,
         "customers_kept": (stay * exposure).sum() / exposure.sum(),
+        "new_cars": (plan.new_share * exposure).sum(),
+        "new_profit": profit - before,  # in the first year, after the cost of winning
+        "win_cost": market.win_cost * new_premium,
     }
 
 
@@ -288,6 +324,7 @@ def simulate(
     """
     rng = np.random.default_rng(seed)
     doubt_rng = np.random.default_rng(seed + 1)  # so doubt does not change the luck
+    new_rng = np.random.default_rng(seed + 2)  # and new customers have their own luck
     rate = predict(models.frequency, cars).to_numpy() * models.share
     each = models.severity.predict(cars).to_numpy()
     shape = 1 / models.severity.scale
@@ -300,18 +337,38 @@ def simulate(
         cost = np.zeros(len(cars))
         hit = count > 0
         cost[hit] = rng.gamma(shape * count[hit], each[hit] / shape)
-        cost *= (1 + market.claims_shock) * rng.lognormal(-(bad_year**2) / 2, bad_year)
+        shared = (1 + market.claims_shock) * rng.lognormal(
+            -(bad_year**2) / 2, bad_year
+        )  # what every car has in common this year
         mood = rng.random(len(cars))
-        real = market
+        real, new_extra = market, 1 + market.new_claims
         if doubt:
             real, error = draw_reality(doubt_rng, market, doubt)
-            cost *= np.where(in_group, error[0] * error[1], error[0])
+            shared = shared * np.where(in_group, error[0] * error[1], error[0])
+            new_extra += new_rng.uniform(-doubt.new_claims, doubt.new_claims)
+        cost *= shared
         for i, plan in enumerate(plans.values()):
             stays = mood < np.where(plan.removed, 0.0, real.accepted(plan.change))
             premium = (today * (1 + plan.change))[stays].sum()
             extra = np.where(plan.change > 0, 1 + real.adverse, 1.0)
             claims = (cost * extra)[stays].sum()
-            profits[year, i] = profit_of(premium, claims, today.sum(), market, assume)
+            new = plan.new_share
+            new_premium = (new * today * (1 + plan.change)).sum()
+            if new.any():
+                count = new_rng.poisson(rate * new)
+                hit = count > 0
+                bills = new_rng.gamma(shape * count[hit], each[hit] / shape)
+                claims += (bills * np.broadcast_to(shared, len(cars))[hit]).sum() * (
+                    new_extra
+                )
+            profits[year, i] = profit_of(
+                premium + new_premium,
+                claims,
+                today.sum(),
+                market,
+                assume,
+                new_premium,
+            )
     return pd.DataFrame(profits, columns=list(plans))
 
 

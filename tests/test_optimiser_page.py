@@ -196,3 +196,25 @@ def test_detailed_settings_survive_a_look_at_the_simple_view(app):
     app.segmented_control(key="mode").set_value("Simple").run(timeout=60)
     app.segmented_control(key="mode").set_value("Detailed").run(timeout=60)
     assert app.slider(key="expenses").value == 30
+
+
+def test_growing_a_good_cluster_adds_profit(app):
+    before = number(app.metric[1])
+    nobody = app.metric[2].value
+    assert "Risk group" not in app.multiselect(key="grow_Region").options
+    app.multiselect(key="grow_Region").set_value(["Arima"]).run(timeout=60)
+    app.slider(key="grow_by").set_value(50).run(timeout=60)
+    assert not app.exception
+    assert number(app.metric[1]) > before
+    assert app.metric[2].value == nobody  # the worst case has no new customers
+    assert "Growing Arima by 50%" in text(app)
+    for tab in ("Financial statement", "Risk", "Action list"):
+        open_tab(app, tab)
+
+
+def test_growth_that_costs_too_much_gives_a_warning(app):
+    app.slider(key="win_cost").set_value(60)
+    app.slider(key="new_claims").set_value(50)
+    app.multiselect(key="grow_Region").set_value(["Arima"]).run(timeout=60)
+    assert "This growth may not pay for itself" in titles(app)
+    assert "Not protected" in titles(app)

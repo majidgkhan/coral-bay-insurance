@@ -91,11 +91,15 @@ mode = st.segmented_control(
 
 @st.cache_data(ttl=3600, max_entries=30, show_spinner="Imagining 1,000 years...")
 def imagined_years(
-    change: np.ndarray, removed: np.ndarray, market: tuple, assume: tuple
+    change: np.ndarray,
+    removed: np.ndarray,
+    growth: np.ndarray,
+    market: tuple,
+    assume: tuple,
 ) -> pd.DataFrame:
     """Profit in TT$ m in 1,000 imagined years, for the plan and for doing nothing."""
     nothing = Plan(np.zeros(len(change)), np.zeros(len(change), bool))
-    pair = {"Your plan": Plan(change, removed), "Do nothing": nothing}
+    pair = {"Your plan": Plan(change, removed, growth), "Do nothing": nothing}
     return (
         simulate(
             priced,
@@ -319,7 +323,7 @@ if mode == "Simple":
     with sure:
         st.markdown("**How sure are we?**")
         years = imagined_years(
-            plan.change, plan.removed, astuple(market), astuple(assume)
+            plan.change, plan.removed, plan.new_share, astuple(market), astuple(assume)
         )
         good_years = 100 * (years > 0).mean()
         st.markdown(
@@ -467,6 +471,26 @@ with st.sidebar:
         persist_state="page",
         help="Bigger increases lose more. At 90%, a 20% increase keeps 81%.",
     )
+    st.subheader("If you grow a cluster")
+    win_cost = st.slider(
+        "Cost of winning a customer (% of their price)",
+        0,
+        60,
+        15,
+        key="win_cost",
+        persist_state="page",
+        help="Paid once, on top of normal expenses: advertising, discounts, agents.",
+    )
+    new_claims = st.slider(
+        "Extra claims cost of new customers (%)",
+        0,
+        50,
+        10,
+        key="new_claims",
+        persist_state="page",
+        help="In this data, new customers cost about the same as others over all three "
+        "years, but clearly more in 2026. 10% is a cautious middle.",
+    )
     st.subheader("If things go wrong")
     adverse = st.slider(
         "Extra claims cost of those who accept (%)",
@@ -489,7 +513,14 @@ with st.sidebar:
     )
 
 assume = Assumptions(expenses / 100, target / 100)
-market = Market(accept / 100, adverse / 100, shock / 100, fixed / 100)
+market = Market(
+    accept / 100,
+    adverse / 100,
+    shock / 100,
+    fixed / 100,
+    win_cost / 100,
+    new_claims / 100,
+)
 cars = set_prices(priced, assume)
 
 headline = st.container()  # filled in below, once the plan is known
@@ -763,6 +794,7 @@ with choose:
             icon=":material/gavel:",
         )
     options = clusters["cluster"].tolist()
+    car_names, views = cluster_names(cars, by), (market, assume)
     a, b, c = st.columns(3)
     with a:
         walk_away = st.multiselect(
@@ -809,6 +841,84 @@ with choose:
             help="Undoing the 10% cut from 2025 is an increase of about 11%.",
         )
 
+    st.markdown("**Grow the good clusters**")
+    can_grow = [o for o in options if o != RISK_CLUSTER]
+    each_new = pd.Series(
+        {
+            c: outcome(cars, cluster_plan(cars, car_names, grow=[c], grow_by=1), *views)
+            for c in can_grow
+        }
+        if len(can_grow) <= 60
+        else {}
+    )
+    # Suggest only clusters with enough claims, whose real claims are not worse than usual
+    trusted = clusters[clusters["verdict"].isin(["Costs less", "Could be luck"])]
+    gains = pd.Series(
+        {
+            c: (x["new_profit"] + x["win_cost"]) / x["new_cars"]
+            for c, x in each_new.items()
+            if x["new_cars"]
+        },
+        dtype=float,
+    )
+    best = gains[gains.index.isin(trusted["cluster"]) & (gains > 0)].nlargest(3)
+    left, right = st.columns([2, 1])
+    with left:
+        grow = st.multiselect(
+            "Grow this cluster",
+            can_grow,
+            key=f"grow_{mix}",
+            persist_state="page",
+            help="Win more customers like the ones already in it, at the same price.",
+        )
+    with right:
+        grow_by = st.slider(
+            "More customers like them (%)",
+            1,
+            50,
+            10,
+            key="grow_by",
+            persist_state="page",
+            disabled=not grow,
+        )
+    if len(best):
+        st.caption(
+            "Most profit from each new customer in a normal year, before the cost of winning them: "
+            + ", ".join(f"{c} (TT\\${x:,.0f})" for c, x in best.items())
+            + "."
+        )
+    growing = [c for c in grow if c not in stop]
+    if growing:
+        extra = outcome(
+            cars,
+            cluster_plan(cars, car_names, grow=growing, grow_by=grow_by / 100),
+            *views,
+        )
+        first, later = extra["new_profit"], extra["new_profit"] + extra["win_cost"]
+        size = extra["new_cars"]
+        st.markdown(
+            f"**Growing {', '.join(growing)} by {grow_by}%** means about **{size:,.0f} more "
+            f"cars**. In the first year each one {'adds' if first >= 0 else 'loses'} about "
+            f"TT\\${abs(first) / size:,.0f}, or TT\\${abs(first):,.0f} in total. Winning them "
+            f"costs TT\\${extra['win_cost']:,.0f}. If they all stay, each later year "
+            f"{'adds' if later >= 0 else 'loses'} about TT\\${abs(later):,.0f}."
+        )
+        payback = extra["win_cost"] / later if later > 0 else np.inf
+        if payback > 3:
+            st.warning(
+                "The cost of winning these customers takes more than three years to earn back, "
+                "or is never earned back.",
+                title="This growth may not pay for itself",
+                icon=":material/warning:",
+            )
+        elif first < 0:
+            st.info(
+                f"It loses money in the first year, and earns back the cost of winning them "
+                f"after about {payback:.1f} years. That only works if they stay that long.",
+                title="This growth pays for itself later",
+                icon=":material/schedule:",
+            )
+
 
 def planner(rows: pd.DataFrame) -> Plan:
     return cluster_plan(
@@ -820,6 +930,8 @@ def planner(rows: pd.DataFrame) -> Plan:
         rise_by / 100,
         everyone / 100,
         np.inf if cap == "No limit" else float(cap.rstrip("%")) / 100,
+        grow,
+        grow_by / 100,
     )
 
 
@@ -827,7 +939,10 @@ plan = planner(cars)
 plans = standard_plans(cars)
 result_of = partial(outcome, cars, market=market, assume=assume)
 today, result = result_of(plans["Do nothing"]), result_of(plan)
-all_leave = outcome(cars, plan, replace(market, accept_10=0.0), assume)
+all_leave = outcome(
+    cars, replace(plan, growth=None), replace(market, accept_10=0.0), assume
+)
+grows = plan.new_share.any()
 
 # --- Headline ---
 with headline:
@@ -838,23 +953,25 @@ with headline:
             (
                 "If nobody accepts (TT$ m)",
                 all_leave["profit"] / MILLION,
-                "Everyone who is offered an increase leaves.",
+                "Everyone who is offered an increase leaves, and no new customers join.",
             ),
             ("Customers kept (%)", 100 * result["customers_kept"], None),
         ):
             st.metric(label, f"{value:,.1f}", border=True, help=text)
-    if (plan.change > 0).any() or plan.removed.any():
+    if (plan.change > 0).any() or plan.removed.any() or grows:
         if is_protected(cars, plan, market, assume):
             st.success(
                 "Your plan only touches customers who are expected to lose money, so you are "
-                "no worse off than today even if they all leave.",
+                "no worse off than today even if they all leave."
+                + (" That holds even if no new customers join." if grows else ""),
                 title="Protected",
                 icon=":material/verified_user:",
             )
         else:
             st.warning(
                 "Your plan could cost you money, because it touches customers who are "
-                "expected to be profitable or leaves fixed expenses uncovered.",
+                "expected to be profitable, leaves fixed expenses uncovered, or wins new "
+                "customers who cost more than they pay in the first year.",
                 title="Not protected",
                 icon=":material/warning:",
             )
@@ -990,7 +1107,7 @@ if risk.open:
     with risk:
         st.subheader("1,000 imagined years")
         years = imagined_years(
-            plan.change, plan.removed, astuple(market), astuple(assume)
+            plan.change, plan.removed, plan.new_share, astuple(market), astuple(assume)
         )
         wins = (years > 0).sum()
         better = (years["Your plan"] > years["Do nothing"]).sum()
@@ -1106,7 +1223,9 @@ estimates are also wrong by a random amount. These sizes are assumptions, not fa
 - **Claims cost of the risk group:** a further error of about the same size.
 - **Customers who accept an increase:** up to {100 * doubt.adverse:.0f}% more costly than your setting.
 
-Your expense and target profit settings stay fixed."""
+- **Claims cost of new customers:** up to {100 * doubt.new_claims:.0f} points more or less than your setting.
+
+Your expense, target profit and cost of winning settings stay fixed. If you grow a cluster, we assume you do win the new customers."""
             )
 
         steps = [0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100]

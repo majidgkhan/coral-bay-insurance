@@ -211,3 +211,46 @@ def test_bell_curves_have_area_one_and_peak_near_the_average():
     for name, middle in (("Plan", 20), ("Nothing", -5)):
         assert np.trapezoid(bells[name], bells["profit"]) == pytest.approx(1, abs=0.01)
         assert bells.loc[bells[name].idxmax(), "profit"] == pytest.approx(middle, abs=3)
+
+
+def test_growth_by_hand():
+    names = pd.Series(["good", "bad"])
+    plan = cluster_plan(cars(), names, grow=["good"], grow_by=0.10)
+    market = Market(win_cost=0.20, new_claims=0.10)
+    result = outcome(cars(), plan, market, ASSUME)
+    # A tenth of a car: 10 premium, 5.5 claims, 2.5 expenses, 2 to win them
+    assert result["new_profit"] == pytest.approx(10 - 5.5 - 2.5 - 2)
+    assert result["new_cars"] == pytest.approx(0.1)
+    assert result["customers_kept"] == 1
+    assert is_protected(cars(), plan, market, ASSUME)
+
+
+def test_growing_a_bad_cluster_is_not_protected():
+    names = pd.Series(["good", "bad"])
+    plan = cluster_plan(cars(), names, grow=["bad"], grow_by=0.10)
+    assert outcome(cars(), plan, Market(), ASSUME)["new_profit"] < 0
+    assert not is_protected(cars(), plan, Market(), ASSUME)
+
+
+def test_a_stopped_cluster_does_not_grow():
+    names = pd.Series(["good", "bad"])
+    plan = cluster_plan(cars(), names, stop=["bad"], grow=["bad"], grow_by=0.5)
+    assert not plan.new_share.any()
+
+
+def test_simulated_growth_matches_the_expected_result(monkeypatch):
+    df = cars(1000)
+    names = pd.Series(["good", "bad"] * 1000)
+    monkeypatch.setattr(
+        scenarios, "predict", lambda model, rows: pd.Series(0.5, rows.index)
+    )
+    severity = SimpleNamespace(scale=0.5, predict=lambda rows: rows["expected"] / 0.5)
+    models = SimpleNamespace(frequency=None, share=1.0, severity=severity)
+    plans = {
+        "nothing": cluster_plan(df, names),
+        "grow": cluster_plan(df, names, grow=["good"], grow_by=0.5),
+    }
+    years = simulate(df, plans, models, Market(), ASSUME, years=4000)
+    gain = (years["grow"] - years["nothing"]).mean()
+    expected = outcome(df, plans["grow"], Market(), ASSUME)["new_profit"]
+    assert gain == pytest.approx(expected, rel=0.10)

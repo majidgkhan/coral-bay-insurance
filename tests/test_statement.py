@@ -33,7 +33,10 @@ def test_fixed_expenses_stay_when_a_cluster_is_stopped():
     assert out["Underwriting result"] == pytest.approx(100 - 50 - 20 - 15)
 
 
-@pytest.mark.parametrize("plan", [STOP_BAD, RAISE_BAD])
+GROW_GOOD = Plan(np.array([0.0, 0.5]), np.zeros(2, bool), np.array([0.2, 0.0]))
+
+
+@pytest.mark.parametrize("plan", [STOP_BAD, RAISE_BAD, GROW_GOOD])
 def test_statement_and_bridge_agree_with_the_scenario(plan):
     market = Market(adverse=0.1, claims_shock=0.05, fixed_share=0.3)
     profit = outcome(CARS, plan, market, ASSUME)["profit"]
@@ -46,3 +49,11 @@ def test_statement_and_bridge_agree_with_the_scenario(plan):
     assert (steps["high"] - steps["low"]).to_numpy() == pytest.approx(
         steps["amount"].abs().to_numpy()
     )
+
+
+def test_growth_has_its_own_step_and_cost_line():
+    out = expected(CARS, GROW_GOOD, Market(accept_10=1.0, win_cost=0.2), ASSUME)
+    assert out["Cost of winning customers"] == pytest.approx(-0.2 * 20)
+    assert out["Cars insured"] == pytest.approx(2.2)
+    assert "New customers" in set(bridge(CARS, GROW_GOOD, Market(), ASSUME)["step"])
+    assert "New customers" not in set(bridge(CARS, STOP_BAD, Market(), ASSUME)["step"])

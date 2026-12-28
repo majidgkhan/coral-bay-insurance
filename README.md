@@ -58,6 +58,7 @@ happen, and what to do next, in plain words. In the **Detailed** view, shown abo
 
 - **build clusters** from region, age, car value, gender, marital status, income, occupation and
   vehicle use, see which make money and which could just be luck, and choose what to do with them
+- **grow a good cluster**, and see how long it takes to earn back the cost of winning customers
 - **read an underwriting statement** for each year and for your plan
 - **see the risk** in 1,000 simulated years, which allow for the estimates being wrong. The plan
   made a profit in 90% of them, against 41% for doing nothing
@@ -73,8 +74,8 @@ There is also a [one-page summary for managers](docs/manager_summary.md).
   partly by looking at 2026, so its 2026 score is a little flattering. I chose the new limit by
   learning from 2024 and checking on 2025: the model expected 178 claims for the group in 2025,
   and there were 182.
-- **Expenses, and how many customers accept a higher price, are assumptions.** Neither is in the
-  data. The page lets you change both.
+- **Expenses, how many customers accept a higher price, and the cost of winning new ones are
+  assumptions.** None are in the data. The page lets you change them all.
 - The new prices are a signal, not final prices. Pricing by age and region needs a legal review,
   some 2026 claims are still open, and the model does not allow for rising claim costs.
 
