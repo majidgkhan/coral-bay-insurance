@@ -38,6 +38,25 @@ a year. **We expect about three in four to leave.**
 The plan works even if they all leave, because we stop losing money on them. Few hold other
 policies with us: if those who leave take these too, profit falls by about TT$0.5 million.
 
+## Is there a better plan?
+
+We had a computer search for the most profitable price for every car. It found no clearly better
+plan.
+
+| Plan | Expected profit | If those who accept cost 10% more | Average of 1,000 simulated years |
+| --- | --- | --- | --- |
+| **Recommended plan** | +TT$20.3m | +TT$19.2m | +TT$19.5m |
+| Best plan that keeps 97% of customers | +TT$20.4m | +TT$19.1m | +TT$19.5m |
+| Best plan that keeps 90%, with increases of up to 10% for good customers | +TT$28.4m | +TT$18.9m | +TT$18.7m |
+
+- **The second plan adds almost nothing**, and sends increases to about 1,100 more cars.
+- **The third looks better but is a gamble.** It raises prices for three in four cars. Its extra
+  profit disappears if the customers who accept turn out to be slightly riskier than those who
+  leave. That is a common pattern in insurance, because safer drivers can find a better price
+  elsewhere.
+
+We recommend **not** raising prices for good customers until a small trial shows how they react.
+
 ## What could change the result
 
 | If... | Do nothing | Recommended plan |
@@ -74,7 +93,9 @@ In 1,000 simulated years, allowing for errors in our own estimates, the plan mad
    815 cars) before any letter goes out.
 
 Nobody knows yet how many customers will accept, because we have no record of past price
-increases. We should track acceptance and claims each month from the first renewals.
+increases. We should track acceptance and claims each month from the first renewals. A small trial,
+once legal agrees, would tell us more: offer similar customers slightly different increases, then
+compare who stays and what they claim.
 
 *Expected figures come from claims models trained on 2024-2025 and applied to the 2026 portfolio.
 See the Portfolio optimiser page in the app to change the assumptions.*

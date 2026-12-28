@@ -54,8 +54,10 @@ prices for each car.
 | The same plan, if everyone offered an increase leaves | +TT$19.5m |
 | Keep 90%, and let good customers pay up to 10% more, expected | +TT$28.4m |
 
-By default only customers expected to lose money pay more. The last row earns more, but it relies on
-an assumption: that 90% of customers accept a 10% increase. No data here can confirm that.
+By default only customers expected to lose money pay more. The last row looks better, but it is a
+gamble. If the customers who accept an increase cost 10% more than expected, it makes TT$18.9m and
+the first plan makes TT$19.1m. Over 1,000 simulated years that allow for such errors, it averages
+TT$18.7m, against TT$19.5m.
 
 ![Portfolio optimiser page: the user asks to keep 97 in 100 customers, and the best plan makes TT$20.4 million by raising prices for 5 in every 100 cars](docs/images/portfolio_optimiser.png)
 
