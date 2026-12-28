@@ -1,4 +1,7 @@
-"""Portfolio optimiser: choose customer clusters, and see what a plan does to profit."""
+"""Portfolio optimiser: choose what to do with customers, and see the effect on profit.
+
+The Simple view is for anyone. The Detailed view has clusters, a statement and settings.
+"""
 
 from dataclasses import astuple, replace
 from functools import partial
@@ -9,15 +12,18 @@ import streamlit as st
 
 from coral_bay.app import queries
 from coral_bay.risk import statement
-from coral_bay.risk.frequency import RISK_AGE, RISK_VALUE, TEST_YEAR
+from coral_bay.risk.frequency import RISK_AGE, RISK_REGIONS, RISK_VALUE, TEST_YEAR
 from coral_bay.risk.portfolio import (
-    CLUSTER_BY,
+    DETAILS,
     RISK_CLUSTER,
     Assumptions,
     add_prices,
     cluster_names,
     cluster_table,
+    fair_prices,
+    real_or_luck,
     set_prices,
+    which_details_matter,
 )
 from coral_bay.risk.scenarios import (
     Doubt,
@@ -28,6 +34,7 @@ from coral_bay.risk.scenarios import (
     cluster_plan,
     compare,
     is_protected,
+    make_plan,
     outcome,
     renewal_list,
     simulate,
@@ -37,13 +44,14 @@ from coral_bay.risk.severity import fit_models, load_claims, load_vehicles
 
 MILLION = 1e6
 GAIN, LOSS, TOTAL = "#0068c9", "#d1493f", "#7d8492"
-TABS = ["Choose clusters", "Financial statement", "Risk", "Action list"]
+NOTHING = "Do nothing"
+TABS = ["Clusters", "Financial statement", "Risk", "Action list"]
 
 st.set_page_config(page_title="Portfolio optimiser", layout="wide")
 st.title("Portfolio optimiser: motor")
 st.caption(
-    "Choose what to do with each cluster of customers, and see the effect on profit. "
-    "These are scenarios, not forecasts. All data is synthetic."
+    "See which customers lose money, choose what to do, and see the likely effect on "
+    "profit. All data is synthetic."
 )
 
 if not queries.warehouse_path().exists():
@@ -72,6 +80,14 @@ if found is None:
     st.stop()
 vehicles, models, priced = found
 
+mode = st.segmented_control(
+    "How much detail do you want?",
+    ["Simple", "Detailed"],
+    default="Simple",
+    required=True,
+    key="mode",
+)
+
 
 @st.cache_data(ttl=3600, max_entries=30, show_spinner="Imagining 1,000 years...")
 def imagined_years(
@@ -94,27 +110,382 @@ def imagined_years(
     )
 
 
-# --- Assumptions ---
+@st.cache_data(ttl=3600)
+def details_that_matter() -> pd.DataFrame:
+    return which_details_matter(vehicles)
+
+
+# --- Simple view: the problem, choose a plan, what would happen, what to do next ---
+def million(x: float) -> str:
+    """TT$20.3 million, ready for markdown."""
+    return f"TT\\${abs(x) / MILLION:,.1f} million"
+
+
+def profit_or_loss(x: float) -> str:
+    return "profit" if x >= 0 else "loss"
+
+
+if mode == "Simple":
+    assume = Assumptions()
+    cars = set_prices(priced, assume)
+    last = vehicles[vehicles["year"] == TEST_YEAR]
+    last = last.assign(
+        profit=last["premium"] * (1 - assume.expenses) - last["incurred"]
+    )
+    group = last[last["risk_group"] == 1]
+    group_profit = group["profit"].sum()
+    rest_profit = last["profit"].sum() - group_profit
+    share = 100 * group["exposure"].sum() / last["exposure"].sum()
+
+    st.header("1. The problem")
+    if len(group):
+        paid_out = 100 * group["incurred"].sum() / group["premium"].sum()
+        words, picture = st.columns(2, gap="large")
+        with words:
+            st.markdown(
+                f"In {TEST_YEAR}, one small group of customers "
+                f"{'lost' if group_profit < 0 else 'made'} **{million(group_profit)}**. "
+                f"Everyone else {'lost' if rest_profit < 0 else 'made'} "
+                f"**{million(rest_profit)}**."
+            )
+            st.markdown(
+                f"**Who are they?** About {share:.0f} in every 100 cars. The driver is under "
+                f"{RISK_AGE}, the car is worth TT\\${RISK_VALUE:,} or more, and they live in "
+                f"{', '.join(RISK_REGIONS[:-1])} or {RISK_REGIONS[-1]}."
+            )
+            st.markdown(
+                f"**Why does it happen?** For every TT\\$100 they paid us, we paid out "
+                f"TT\\${paid_out:.0f} in claims. Their price is too low for their risk."
+            )
+        with picture:
+            st.markdown(f"**Profit or loss in {TEST_YEAR} (TT\\$ million)**")
+            sides = pd.DataFrame(
+                {
+                    "who": ["Everyone else", "The risk group"],
+                    "profit": [
+                        round(x / MILLION, 1) for x in (rest_profit, group_profit)
+                    ],
+                }
+            )
+            sides["gain"] = sides["profit"].where(sides["profit"] >= 0)
+            sides["loss"] = sides["profit"].where(sides["profit"] < 0)
+            st.echarts_chart(
+                {
+                    "grid": {"left": 8, "right": 48, "top": 8, "bottom": 8},
+                    "dataset": {"source": sides[["who", "gain", "loss"]]},
+                    "xAxis": {"type": "value", "axisLabel": {"show": False}},
+                    "yAxis": {
+                        "type": "category",
+                        "inverse": True,
+                        "axisLine": {"onZero": False},
+                    },
+                    "series": [
+                        {
+                            "type": "bar",
+                            "name": name,
+                            "stack": "profit",
+                            "encode": {"x": column, "y": "who"},
+                            "itemStyle": {"color": color},
+                            "label": {
+                                "show": True,
+                                "position": "right",
+                                "formatter": "%+.1f",
+                            },
+                        }
+                        for name, column, color in (
+                            ("Profit", "gain", GAIN),
+                            ("Loss", "loss", LOSS),
+                        )
+                    ],
+                },
+                height=160,
+                key="problem",
+                alt=f"Everyone else: {sides['profit'][0]:+.1f} million. "
+                f"The risk group: {sides['profit'][1]:+.1f} million",
+            )
+    else:
+        st.markdown(f"No customers were in the risk group in {TEST_YEAR}.")
+
+    st.header("2. Choose a plan")
+    choices = {
+        "Charge the risk group a fair price": (
+            "A price that covers their claims, our expenses and a small profit.",
+            partial(make_plan, risk_group_only=True),
+        ),
+        "Raise the risk group's price by up to 25%": (
+            "A gentler step. They may still pay less than they cost.",
+            partial(make_plan, risk_group_only=True, cap=0.25),
+        ),
+        "Stop insuring the risk group": (
+            "We do not renew their policies.",
+            lambda rows: Plan(
+                np.zeros(len(rows)), (rows["risk_group"] == 1).to_numpy()
+            ),
+        ),
+        "Raise everyone's price by 10%": (
+            "All customers pay more, including the good ones.",
+            partial(make_plan, everyone=0.10, cap=0.0),
+        ),
+        NOTHING: ("All prices stay as they are.", partial(make_plan, cap=0.0)),
+    }
+    pick, react = st.columns(2, gap="large")
+    with pick:
+        choice = st.radio(
+            "What should we do?",
+            list(choices),
+            captions=[caption for caption, _ in choices.values()],
+            key="choice",
+            persist_state="page",
+        )
+    with react:
+        reactions = {"Few leave": 0.95, "Some leave": 0.90, "Many leave": 0.70}
+        reaction = st.segmented_control(
+            "How would customers react to a higher price?",
+            list(reactions),
+            default="Some leave",
+            required=True,
+            key="reaction",
+            persist_state="page",
+        )
+        st.caption(
+            f"{reaction}: if a price goes up by 10%, about "
+            f"{100 * (1 - reactions[reaction]):.0f} in 100 customers leave. Bigger increases "
+            "lose more. Nobody knows the true answer, so try all three."
+        )
+
+    market = Market(accept_10=reactions[reaction])
+    plans = {name: make(cars) for name, (_, make) in choices.items()}
+    results = {n: outcome(cars, p, market, assume) for n, p in plans.items()}
+    plan, result, today = plans[choice], results[choice], results[NOTHING]
+    touched = (plan.change > 0) | plan.removed
+    if_all_leave = outcome(cars, plan, replace(market, accept_10=0.0), assume)["profit"]
+
+    st.header("3. What would happen")
+    a, b, c = st.columns(3)
+    for box, label, x in (
+        (a, "if nothing changes", today["profit"]),
+        (b, "with this plan", result["profit"]),
+    ):
+        box.metric(
+            f"Yearly {profit_or_loss(x)} {label}",
+            f"TT${abs(x) / MILLION:,.1f}m",
+            border=True,
+        )
+    c.metric(
+        "Customers who stay",
+        f"{100 * result['customers_kept']:.0f} in 100",
+        border=True,
+    )
+    if not touched.any():
+        st.info(
+            f"Nothing changes, so we expect {'a profit' if today['profit'] >= 0 else 'a loss'} "
+            f"of {million(today['profit'])}. Choose another plan above to compare.",
+            title="This is where we are today",
+            icon=":material/info:",
+        )
+    elif is_protected(cars, plan, market, assume):
+        st.success(
+            (
+                "These customers cost us more than they pay, so we do better without them. "
+                if plan.removed.any()
+                else "It only changes prices for customers who cost us more than they pay. Even "
+                "if every one of them says no and leaves, we still expect a "
+                f"{'profit' if if_all_leave >= 0 else 'loss'} of {million(if_all_leave)}. "
+            )
+            + "Our good customers are not affected.",
+            title="We can afford to lose these customers",
+            icon=":material/verified_user:",
+        )
+    else:
+        st.warning(
+            "It also raises prices for good customers. Each one who leaves takes their "
+            "profit with them.",
+            title="Be careful with this plan",
+            icon=":material/warning:",
+        )
+    if (plan.change > 0).any():
+        size = cars["exposure"].to_numpy()[touched]
+        old = cars["premium"].to_numpy()[touched]
+        change = plan.change[touched]
+        stays = (market.accepted(change) * size).sum() / size.sum()
+        st.markdown(
+            f"**For the customers whose price goes up:** the average yearly price goes from "
+            f"TT\\${round(old.sum() / size.sum(), -2):,.0f} to "
+            f"TT\\${round((old * (1 + change)).sum() / size.sum(), -2):,.0f}. "
+            f"About {100 * stays:.0f} in 100 of them would stay."
+        )
+
+    sure, compared = st.columns(2, gap="large")
+    with sure:
+        st.markdown("**How sure are we?**")
+        years = imagined_years(
+            plan.change, plan.removed, astuple(market), astuple(assume)
+        )
+        good_years = 100 * (years > 0).mean()
+        st.markdown(
+            "Some years have more accidents than others. So the computer imagined 1,000 "
+            "different years, some lucky and some unlucky. This is a tougher test than the "
+            "figures above: it also allows for our estimates being wrong, and for the "
+            "customers who accept a higher price having more claims."
+        )
+        bars = {"Do nothing": "If nothing changes"}
+        if touched.any():
+            bars = {"Your plan": "With this plan"} | bars
+        for column, label in bars.items():
+            st.progress(
+                float(good_years[column] / 100),
+                text=f"{label}: a profit in **{good_years[column]:.0f} of every 100** years",
+            )
+        shown = "Your plan" if touched.any() else "Do nothing"
+        bad_year = MILLION * years[shown].quantile(0.05)
+        st.markdown(
+            f"In a very bad year, the kind that comes about 1 year in 20, expect a "
+            f"{'profit' if bad_year >= 0 else 'loss'} of about {million(bad_year)}"
+            f"{' or worse' if bad_year < 0 else ' or less'}."
+        )
+    with compared:
+        st.markdown("**Expected profit for each plan (TT\\$ million)**")
+        table = pd.DataFrame(
+            {
+                "plan": list(results),
+                "profit": [round(r["profit"] / MILLION, 1) for r in results.values()],
+            }
+        )
+        table["yours"] = table["profit"].where(table["plan"] == choice)
+        table["others"] = table["profit"].where(table["plan"] != choice)
+        st.echarts_chart(
+            {
+                "legend": {"top": 0},
+                "grid": {"left": 8, "right": 48, "top": 36, "bottom": 8},
+                "dataset": {"source": table[["plan", "yours", "others"]]},
+                "xAxis": {"type": "value", "axisLabel": {"show": False}},
+                "yAxis": {
+                    "type": "category",
+                    "inverse": True,
+                    "axisLine": {"onZero": False},
+                    "axisLabel": {"interval": 0, "width": 170, "overflow": "break"},
+                },
+                "series": [
+                    {
+                        "type": "bar",
+                        "name": name,
+                        "stack": "profit",
+                        "encode": {"x": column, "y": "plan"},
+                        "itemStyle": {"color": color},
+                        "label": {
+                            "show": True,
+                            "position": "right",
+                            "formatter": "%+.1f",
+                        },
+                    }
+                    for name, column, color in (
+                        ("Your choice", "yours", GAIN),
+                        ("Other plans", "others", TOTAL),
+                    )
+                ],
+            },
+            height=300,
+            key="compared",
+            alt="Expected profit in millions: "
+            + ", ".join(f"{p} {x:+.1f}" for p, x in table[["plan", "profit"]].values),
+        )
+
+    st.header("4. What to do next")
+    if touched.any():
+        make = choices[choice][1]
+        actions = add_other_policies(renewal_list(vehicles, models, assume, make))
+        call_first = (actions["other_policies"] != "none").sum()
+        st.markdown(
+            f"""This plan changes **{len(actions):,} cars** at their next renewal.
+
+1. **Download the list** below. It opens in Excel.
+2. **Ask legal to review it.** Pricing by age or area may have rules.
+3. **Call {call_first:,} of them first.** Those customers also have a home or business policy with us, and could take that away too.
+4. **{"Tell the customers in good time" if plan.removed.any() else "Send the new prices"}** before each policy is due for renewal."""
+        )
+        st.download_button(
+            "Download the customer list",
+            actions.rename(
+                columns={
+                    "action": "What to do",
+                    "policy_id": "Policy number",
+                    "vehicle_id": "Vehicle number",
+                    "region": "Region",
+                    "age_at_renewal": "Driver age at renewal",
+                    "car_value": "Car value (TT$)",
+                    "risk_group": "In the risk group",
+                    "price_now": "Price now (TT$)",
+                    "expected_claims_cost": "Expected claims in a year (TT$)",
+                    "new_price": "New price (TT$)",
+                    "change_percent": "Change (%)",
+                    "other_policies": "Other policies with us",
+                }
+            ).to_csv(index=False),
+            "customer_list.csv",
+            "text/csv",
+            icon=":material/download:",
+            type="primary",
+            on_click="ignore",
+        )
+    else:
+        st.markdown("Nothing to do: no prices change. Choose a plan in step 2.")
+
+    with st.expander("What do these words mean?", icon=":material/help:"):
+        st.markdown(
+            f"""- **Price (or premium):** what a customer pays us for a year of insurance.
+- **Claim:** what we pay when a customer has an accident or a theft.
+- **Expenses:** what it costs to run the business, such as staff and offices.
+- **Profit:** the price, less claims and expenses.
+- **Fair price:** claims, plus expenses, plus a profit of {100 * assume.profit:.0f}% of the price.
+- **Renewal:** when a policy ends and the customer decides whether to stay another year."""
+        )
+    with st.expander("What should I be careful about?", icon=":material/info:"):
+        st.markdown(
+            f"""- **These are estimates, not promises.** They come from past claims, and show a year like {TEST_YEAR} with the same customers.
+- **Two numbers are our own guesses:** expenses are {100 * assume.expenses:.0f}% of the price, and how many customers leave. You can change both under **Detailed**.
+- **Other policies are not counted.** If a customer leaves and takes their home policy too, we lose a little more.
+- **The data is made up** for practice. No real customers are shown."""
+        )
+    st.stop()
+
+# --- Detailed view: assumptions ---
 with st.sidebar:
     st.header("Your assumptions")
     st.caption("None of these are in the data. Replace them with your own figures.")
-    expenses = st.slider("Expenses (% of premium)", 5, 45, 25, key="expenses")
-    target = st.slider("Target profit (% of premium)", 0, 20, 5, key="target")
+    expenses = st.slider(
+        "Expenses (% of premium)", 5, 45, 25, key="expenses", persist_state="page"
+    )
+    target = st.slider(
+        "Target profit (% of premium)", 0, 20, 5, key="target", persist_state="page"
+    )
     accept = st.slider(
         "Customers who accept a 10% increase (%)",
         0,
         100,
         90,
         key="accept",
+        persist_state="page",
         help="Bigger increases lose more. At 90%, a 20% increase keeps 81%.",
     )
     st.subheader("If things go wrong")
     adverse = st.slider(
-        "Extra claims cost of those who accept (%)", 0, 50, 0, key="adverse"
+        "Extra claims cost of those who accept (%)",
+        0,
+        50,
+        0,
+        key="adverse",
+        persist_state="page",
     )
-    shock = st.slider("All claims cost more (%)", 0, 30, 0, key="shock")
+    shock = st.slider(
+        "All claims cost more (%)", 0, 30, 0, key="shock", persist_state="page"
+    )
     fixed = st.slider(
-        "Expenses that stay when customers leave (%)", 0, 100, 0, key="fixed"
+        "Expenses that stay when customers leave (%)",
+        0,
+        100,
+        0,
+        key="fixed",
+        persist_state="page",
     )
 
 assume = Assumptions(expenses / 100, target / 100)
@@ -124,26 +495,36 @@ cars = set_prices(priced, assume)
 headline = st.container()  # filled in below, once the plan is known
 choose, money, risk, action = st.tabs(TABS, key="view", on_change="rerun")
 
-# --- Choose clusters ---
+# --- Clusters ---
 with choose:
-    by = st.segmented_control(
-        "Group customers by",
-        CLUSTER_BY,
-        default="Region",
-        required=True,
+    matters = details_that_matter()
+    st.subheader("Build your clusters")
+    picked = st.pills(
+        "Describe customers by (choose one, two or three)",
+        list(DETAILS),
+        selection_mode="multi",
+        default=["Region"],
         key="by",
-        help="Region clusters are the most reliable: those that made money before "
-        f"{TEST_YEAR} mostly did so again. Age and car value clusters change more.",
+        persist_state="page",
+        help="Choose Region and Age, for example, to see every mix of the two.",
     )
-    clusters = cluster_table(vehicles, cluster_names(vehicles, by), assume)
-    good, mixed, bad = (
-        clusters.loc[clusters["status"] == s, "cluster"].tolist()
-        for s in ("Profitable", "Mixed", "Loss-making")
+    by = [d for d in DETAILS if d in picked][:3] or ["Region"]
+    if len(picked) > 3:
+        st.warning(f"Three is the most. Showing {', '.join(by)}.")
+    mix = "_".join(by)
+    names = cluster_names(vehicles, by)
+    clusters = cluster_table(vehicles, names, assume)
+    proof = real_or_luck(vehicles, names)
+    clusters = clusters.merge(proof, on="cluster")
+    costs_more, costs_less = (
+        clusters.loc[clusters["verdict"] == v, "cluster"].tolist()
+        for v in ("Costs more", "Costs less")
     )
     st.markdown(
-        f"**{len(good)} clusters are profitable**, {len(mixed)} are mixed and {len(bad)} "
-        f"{'loses' if len(bad) == 1 else 'lose'} money. Profitable means it made money both "
-        f"before {TEST_YEAR} and in {TEST_YEAR}, because one good year can be luck."
+        f"This makes **{len(clusters)} clusters**. Compared with their price, "
+        f"**{len(costs_more)}** really seem to cost more than average and "
+        f"**{len(costs_less)}** less. For the others, the difference could be luck, or there "
+        "are too few claims to tell."
     )
     st.caption(
         f"Risk group: under {RISK_AGE}, car worth TT\\${RISK_VALUE:,} or more, in three "
@@ -151,25 +532,73 @@ with choose:
         + (
             " Car values: low is under TT\\$150,000, mid is up to TT\\$250,000, and high is "
             "TT\\$250,000 or more."
-            if by == "Age and car value"
+            if "Car value" in by
+            else ""
+        )
+        + (
+            " Net worth is not in the data. Likely wealthy means the top income band and a "
+            "car worth TT\\$250,000 or more."
+            if "Likely wealthy" in by
             else ""
         )
     )
+    real = matters.loc[matters["real"], "detail"].tolist() if len(matters) else []
+    st.markdown(
+        "**Details that really seem to matter:** "
+        + (", ".join(real) or "none on their own")
+        + "."
+    )
+    with st.expander("Which details matter most?", icon=":material/lightbulb:"):
+        if len(matters):
+            st.markdown(
+                "Each detail on its own, without the risk group. The cost is what we paid in "
+                "claims for every TT\\$100 of premium, over all years."
+            )
+            st.dataframe(
+                matters.assign(
+                    real=np.where(matters["real"], "Looks real", "Could be luck")
+                ).drop(columns="chance"),
+                hide_index=True,
+                column_config={
+                    "detail": "Detail",
+                    "cheapest": "Lowest cost group",
+                    "cheapest_cost": st.column_config.NumberColumn(
+                        "Its cost (TT$)", format="%.0f"
+                    ),
+                    "dearest": "Highest cost group",
+                    "dearest_cost": st.column_config.NumberColumn(
+                        "Its cost (TT$) ", format="%.0f"
+                    ),
+                    "real": "Is the gap real?",
+                },
+                alt="For each customer detail, the lowest and highest cost groups, and "
+                "whether the gap looks real",
+            )
+        st.caption(
+            "A mix can look special because of just one of its details. If a region costs "
+            "more, women and men in that region will too."
+        )
+    ends = clusters
+    if len(clusters) > 16:
+        others = clusters[clusters["cluster"] != RISK_CLUSTER]
+        ends = pd.concat([others.head(8), others.tail(8)])
+        st.caption(
+            "The charts show the 8 most and the 8 least profitable clusters. The risk group is "
+            "left out here, because its loss would hide the others."
+        )
     chart = pd.DataFrame(
         {
-            "cluster": clusters["cluster"]
-            + " ("
-            + clusters["status"].str.lower()
-            + ")",
-            "profit": (clusters["profit"] / MILLION).round(1),
-            "before": (100 * clusters["margin_before"]).round(0),
-            "now": (100 * clusters["margin"]).round(0),
+            "cluster": ends["cluster"] + " (" + ends["status"].str.lower() + ")",
+            "profit": (ends["profit"] / MILLION).round(1),
+            "before": (100 * ends["margin_before"]).round(0),
+            "now": (100 * ends["margin"]).round(0),
         }
     )
     chart["gain"] = chart["profit"].where(chart["profit"] >= 0)
     chart["loss"] = chart["profit"].where(chart["profit"] < 0)
     tall = 90 + 30 * len(chart)
-    left, right = st.columns(2)
+    # Mixes have long names, so their charts need the full width
+    left, right = st.columns(2) if len(by) == 1 else (st.container(), st.container())
     with left:
         st.markdown(f"**Actual profit in {TEST_YEAR} (TT\\$ m)**")
         st.echarts_chart(
@@ -205,9 +634,9 @@ with choose:
                 ],
             },
             height=tall,
-            key=f"profit_{by}",
-            alt=f"Actual profit by cluster. The best is {clusters['cluster'].iloc[0]} and "
-            f"the worst is {clusters['cluster'].iloc[-1]}",
+            key=f"profit_{mix}",
+            alt=f"Actual profit by cluster. The best is {ends['cluster'].iloc[0]} and "
+            f"the worst is {ends['cluster'].iloc[-1]}",
         )
     with right:
         st.markdown("**Profit for every TT\\$100 of premium (TT\\$)**")
@@ -237,12 +666,102 @@ with choose:
                 ],
             },
             height=tall,
-            key=f"margin_{by}",
+            key=f"margin_{mix}",
             alt=f"Profit margin by cluster, {TEST_YEAR} against earlier years",
+        )
+
+    st.subheader("Understand one cluster")
+    one = st.selectbox(
+        "Cluster",
+        clusters["cluster"].sort_values(key=lambda c: c != RISK_CLUSTER),
+        key=f"one_{mix}",
+        persist_state="page",
+    )
+    facts = clusters.set_index("cluster").loc[one]
+    price = fair_prices(cars, cluster_names(cars, by)).loc[one]
+    rest = vehicles[vehicles["risk_group"] == 0]
+    usual = 100 * rest["incurred"].sum() / rest["premium"].sum()
+    with st.container(horizontal=True):
+        for label, value in (
+            (f"Cars insured in {TEST_YEAR}", f"{facts['exposure']:,.0f}"),
+            ("Claims for each TT\\$100 of price", f"TT${facts['cost_per_100']:,.0f}"),
+            ("Average price now", f"TT${price['price_now']:,.0f}"),
+            ("Average fair price", f"TT${price['fair_price']:,.0f}"),
+        ):
+            st.metric(label, value, border=True)
+    usual_text = f"The average outside the risk group is TT\\${usual:.0f}."
+    if facts["verdict"] == "Costs more":
+        st.warning(
+            f"They cost more than their price suggests. {usual_text} The gap is too big to be "
+            "explained easily by luck, so their price is worth reviewing.",
+            title="Looks like a real difference",
+            icon=":material/trending_up:",
+        )
+    elif facts["verdict"] == "Costs less":
+        st.success(
+            f"They cost less than their price suggests. {usual_text} The gap is too big to be "
+            "explained easily by luck. These are customers to keep, and to find more of.",
+            title="Looks like a real difference",
+            icon=":material/trending_down:",
+        )
+    elif facts["verdict"] == "Too few claims":
+        st.info(
+            f"They had only {facts['claims']:,.0f} claims in all years. Do not set a "
+            "price from so few. Choose fewer details to get bigger clusters.",
+            title="Too few claims to tell",
+            icon=":material/help:",
+        )
+    else:
+        st.info(
+            f"{usual_text} The gap is small enough to be good or bad luck, so do not change "
+            "their price because of this cluster alone.",
+            title="Could be luck",
+            icon=":material/casino:",
+        )
+    st.caption(
+        "Claims are actual, over all years. The fair price is what the models expect for each "
+        "car's age, value, region and use, plus expenses and your target profit. The models do "
+        "not use gender, marital status, income or occupation."
+    )
+    with st.expander(f"See all {len(clusters)} clusters", icon=":material/table:"):
+        number = st.column_config.NumberColumn
+        st.dataframe(
+            clusters.assign(
+                profit=clusters["profit"] / MILLION, margin=100 * clusters["margin"]
+            )[
+                [
+                    "cluster",
+                    "exposure",
+                    "claims",
+                    "cost_per_100",
+                    "profit",
+                    "margin",
+                    "verdict",
+                ]
+            ],
+            hide_index=True,
+            column_config={
+                "cluster": "Cluster",
+                "exposure": number(f"Cars in {TEST_YEAR}", format="%,.0f"),
+                "claims": number("Claims, all years", format="%,d"),
+                "cost_per_100": number(
+                    "Claims per TT$100 of price, all years", format="%.0f"
+                ),
+                "profit": number(f"Profit in {TEST_YEAR} (TT$ m)", format="%.1f"),
+                "margin": number(f"Profit per TT$100, {TEST_YEAR}", format="%.0f"),
+                "verdict": "Real or luck?",
+            },
+            alt="Every cluster with its size, claims cost, profit and verdict",
         )
 
     st.subheader("What do you want to do with them?")
     st.caption("Clusters you do not choose keep their price.")
+    if {"Gender", "Marital status"} & set(by):
+        st.warning(
+            "Use gender and marital status to understand customers, not to set prices, unless "
+            "legal agrees. Many countries limit pricing by these details.",
+            icon=":material/gavel:",
+        )
     options = clusters["cluster"].tolist()
     a, b, c = st.columns(3)
     with a:
@@ -250,7 +769,8 @@ with choose:
             "Move to the walk-away price",
             options,
             default=[RISK_CLUSTER] if RISK_CLUSTER in options else [],
-            key=f"walk_{by}",
+            key=f"walk_{mix}",
+            persist_state="page",
             help="The price at which a customer reaches your target profit. Only cars "
             "that are expected to lose money get it.",
         )
@@ -259,21 +779,33 @@ with choose:
             ["10%", "25%", "50%", "100%", "No limit"],
             value="No limit",
             key="cap",
+            persist_state="page",
             disabled=not walk_away,
         )
     with b:
-        rise = st.multiselect("Raise the price", options, key=f"rise_{by}")
+        rise = st.multiselect(
+            "Raise the price", options, key=f"rise_{mix}", persist_state="page"
+        )
         rise_by = st.slider(
-            "Raise it by (%)", 1, 50, 5, key="rise_by", disabled=not rise
+            "Raise it by (%)",
+            1,
+            50,
+            5,
+            key="rise_by",
+            persist_state="page",
+            disabled=not rise,
         )
     with c:
-        stop = st.multiselect("Stop insuring", options, key=f"stop_{by}")
+        stop = st.multiselect(
+            "Stop insuring", options, key=f"stop_{mix}", persist_state="page"
+        )
         everyone = st.slider(
             "Increase for everyone (%)",
             0,
             20,
             0,
             key="everyone",
+            persist_state="page",
             help="Undoing the 10% cut from 2025 is an increase of about 11%.",
         )
 
@@ -672,7 +1204,9 @@ if action.open:
         )
         if len(actions):
             only_other = st.toggle(
-                "Show only customers with other policies", key="only_other"
+                "Show only customers with other policies",
+                key="only_other",
+                persist_state="page",
             )
             shown = actions[has_other] if only_other else actions
             whole = st.column_config.NumberColumn

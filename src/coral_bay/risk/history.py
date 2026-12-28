@@ -15,6 +15,7 @@ WITH costs AS (
     GROUP BY ALL
 )
 SELECT f.policy_id, f.vehicle_id, p.status, f.year, c.region, v.usage,
+       c.gender, c.marital_status, c.income_band, c.occupation,
        f.driver_age_at_start AS driver_age,
        CAST(f.sum_insured AS DOUBLE) AS sum_insured,
        f.earned_exposure AS exposure,

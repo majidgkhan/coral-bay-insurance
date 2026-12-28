@@ -34,6 +34,10 @@ def made_up_table(n=12_000):
             "exposure": rng.uniform(0.2, 1.0, n),
         }
     )
+    df["gender"] = rng.choice(["F", "M"], n)
+    df["marital_status"] = rng.choice(["single", "married"], n)
+    df["income_band"] = rng.choice(["under 5k", "35k plus"], n)
+    df["occupation"] = rng.choice(["clerical", "student"], n)
     df = add_risk_group(add_bands(df))
     rate = np.where(df["risk_group"] == 1, 0.8, 0.2)
     return df.assign(claims=rng.poisson(rate * df["exposure"]))

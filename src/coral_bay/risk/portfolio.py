@@ -6,11 +6,14 @@ the test year. The cost models then give each group the price it would need.
 Run with:  uv run python -m coral_bay.risk.portfolio
 """
 
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
+from statistics import NormalDist
 
 import lightgbm as lgb
 import numpy as np
 import pandas as pd
+from scipy.stats import chi2
 
 from coral_bay.risk.frequency import TEST_YEAR
 from coral_bay.risk.severity import (
@@ -202,33 +205,131 @@ def group_table(
 
 
 RISK_CLUSTER = "Risk group"
-CLUSTER_BY = ["Region", "Age and car value", "Vehicle use"]
+ENOUGH_CLAIMS = 30  # with fewer claims than this, a cluster tells us very little
 
 
-def cluster_names(df: pd.DataFrame, by: str = "Region") -> pd.Series:
-    """The cluster of every car. The risk group is always a cluster of its own.
+def _age(df: pd.DataFrame) -> pd.Series:
+    labels = ["Under 25", "25 to 39", "40 to 59", "60 or over"]
+    cuts = [0, 25, 40, 60, np.inf]
+    return pd.cut(df["driver_age"], cuts, right=False, labels=labels)
 
-    Left inside its regions, it would make good customers there look unprofitable.
+
+def _car_value(df: pd.DataFrame) -> pd.Series:
+    labels = ["low value car", "mid value car", "high value car"]
+    cuts = [0, 150_000, 250_000, np.inf]
+    return pd.cut(df["sum_insured"], cuts, right=False, labels=labels)
+
+
+def _wealth(df: pd.DataFrame) -> pd.Series:
+    """Net worth is not in the data: top income and a high value car stand in for it."""
+    rich = (df["income_band"] == "35k plus") & (df["sum_insured"] >= 250_000)
+    return rich.map({True: "Likely wealthy", False: "Not likely wealthy"})
+
+
+# What a customer can be described by, and how to work it out
+DETAILS: dict[str, Callable[[pd.DataFrame], pd.Series]] = {
+    "Region": lambda df: df["region"],
+    "Age": _age,
+    "Car value": _car_value,
+    "Gender": lambda df: df["gender"].map({"F": "Women", "M": "Men"}),
+    "Marital status": lambda df: df["marital_status"].str.capitalize(),
+    "Income": lambda df: "Earns " + df["income_band"],
+    "Occupation": lambda df: df["occupation"].str.capitalize(),
+    "Vehicle use": lambda df: df["usage"].str.capitalize() + " use",
+    "Likely wealthy": _wealth,
+}
+
+
+def cluster_names(df: pd.DataFrame, by: Sequence[str] = ("Region",)) -> pd.Series:
+    """The cluster of every car, from one or more details, such as Region and Age.
+
+    The risk group is always a cluster of its own. Left inside the others, it would
+    make good customers there look unprofitable.
     """
-    if by == "Region":
-        names = df["region"].astype(str)
-    elif by == "Vehicle use":
-        names = df["usage"].astype(str).str.capitalize()
-    else:
-        ages = pd.cut(
-            df["driver_age"],
-            [0, 25, 40, 60, np.inf],
-            right=False,
-            labels=["Under 25", "25 to 39", "40 to 59", "60 or over"],
-        )
-        values = pd.cut(
-            df["sum_insured"],
-            [0, 150_000, 250_000, np.inf],
-            right=False,
-            labels=["low value car", "mid value car", "high value car"],
-        )
-        names = ages.astype(str) + ", " + values.astype(str)
+    first, *others = (DETAILS[detail](df).astype(str) for detail in by)
+    names = first.str.cat(others, sep=", ") if others else first
     return names.mask(df["risk_group"] == 1, RISK_CLUSTER)
+
+
+def _against_the_rest(vehicles: pd.DataFrame, names: pd.Series) -> pd.DataFrame:
+    """How far each cluster's claims are from what its premium should bring.
+
+    "Should" is the average outside the risk group in the same year. score is that
+    distance measured in units of ordinary luck: beyond about 2 or 3 is unusual.
+
+    Luck is measured on all customers, not inside each cluster. A small cluster that
+    was lucky also looks steady, so judging it by its own ups and downs would be unfair.
+    """
+    normal = vehicles["risk_group"] == 0
+    rest = vehicles[normal].groupby("year")
+    average = rest["incurred"].sum() / rest["premium"].sum()
+    extra = vehicles["incurred"] - vehicles["year"].map(average) * vehicles["premium"]
+    # Dearer cars and longer cover bring bigger swings
+    size = vehicles["premium"] * vehicles["sum_insured"]
+    swing = (extra[normal] ** 2).sum() / size[normal].sum()
+    out = (
+        vehicles.assign(extra=extra, luck=swing * size)
+        .groupby(names)[["claims", "premium", "incurred", "extra", "luck"]]
+        .sum()
+    )
+    return out.assign(
+        cost_per_100=100 * out["incurred"] / out["premium"],
+        score=out["extra"] / np.sqrt(out["luck"]),
+    )
+
+
+def real_or_luck(vehicles: pd.DataFrame, names: pd.Series) -> pd.DataFrame:
+    """Does each cluster really cost more or less than its price suggests?
+
+    With many clusters some look special by chance, so the more clusters there are,
+    the stronger the proof must be (a Bonferroni correction).
+    """
+    out = _against_the_rest(vehicles, names)
+    proof = NormalDist().inv_cdf(1 - 0.05 / (2 * len(out)))
+    out["verdict"] = np.select(
+        [out["claims"] < ENOUGH_CLAIMS, out["score"] > proof, out["score"] < -proof],
+        ["Too few claims", "Costs more", "Costs less"],
+        "Could be luck",
+    )
+    return out.rename_axis("cluster")[["claims", "cost_per_100", "verdict"]]
+
+
+def which_details_matter(vehicles: pd.DataFrame) -> pd.DataFrame:
+    """For each detail alone: its cheapest and dearest groups, and if the gap is real.
+
+    The risk group is left out, because we already know about it.
+    """
+    others = vehicles[vehicles["risk_group"] == 0]
+    found = []
+    for detail in DETAILS:
+        groups = _against_the_rest(others, cluster_names(others, [detail]))
+        groups = groups[groups["claims"] >= ENOUGH_CLAIMS].sort_values("cost_per_100")
+        if len(groups) < 2:
+            continue
+        chance = chi2.sf((groups["score"] ** 2).sum(), len(groups) - 1)
+        found.append(
+            {
+                "detail": detail,
+                "cheapest": groups.index[0],
+                "cheapest_cost": groups["cost_per_100"].iloc[0],
+                "dearest": groups.index[-1],
+                "dearest_cost": groups["cost_per_100"].iloc[-1],
+                "chance": chance,
+                "real": chance < 0.05 / len(DETAILS),
+            }
+        )
+    return pd.DataFrame(found)
+
+
+def fair_prices(cars: pd.DataFrame, names: pd.Series) -> pd.DataFrame:
+    """The average yearly price of each cluster now, and the one that would be fair."""
+    total = cars.groupby(names)[["exposure", "premium", "walk_away_price"]].sum()
+    return pd.DataFrame(
+        {
+            "price_now": total["premium"] / total["exposure"],
+            "fair_price": total["walk_away_price"] / total["exposure"],
+        }
+    ).rename_axis("cluster")
 
 
 def cluster_table(

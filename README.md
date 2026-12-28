@@ -53,9 +53,11 @@ risk group the price that would earn a 5% profit on them, and leaves everyone el
 
 ![Portfolio optimiser page: bell curves of yearly profit. The plan averages TT$19.5 million and doing nothing averages a loss of TT$5.2 million](docs/images/portfolio_optimiser.png)
 
-On the page you can:
+The page opens in a **Simple** view for anyone: the problem, five plans to choose from, what would
+happen, and what to do next, in plain words. In the **Detailed** view, shown above, you can:
 
-- **choose clusters** of customers to reprice or stop insuring, and see which make money
+- **build clusters** from region, age, car value, gender, marital status, income, occupation and
+  vehicle use, see which make money and which could just be luck, and choose what to do with them
 - **read an underwriting statement** for each year and for your plan
 - **see the risk** in 1,000 simulated years, which allow for the estimates being wrong. The plan
   made a profit in 90% of them, against 41% for doing nothing
