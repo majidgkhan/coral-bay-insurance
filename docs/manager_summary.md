@@ -52,6 +52,19 @@ In each case the plan is at least TT$23 million better than doing nothing.
 In 1,000 simulated years, allowing for errors in our own estimates, the plan made a profit in
 90% of them, against 41% if we do nothing. The size of those errors is our assumption.
 
+## What else we checked
+
+- **Where customers live and their age matter for pricing. Gender, marital status and income do
+  not appear to.** Outside this group, over 2024-2026, claims cost per TT$100 of premium runs from
+  TT$48 in Arima to TT$75 in Chaguanas. For men and women it is TT$60 and TT$62, a gap that could
+  be luck.
+- **Fixing this one group is by far the biggest gain**, at about TT$26 million a year compared
+  with doing nothing.
+- **Growing good regions is a smaller, slower gain.** For example, 10% more customers in Arima
+  (about 59 cars) would lose about TT$14,000 in the first year, then add about TT$47,000 a year.
+  That earns back the cost of winning them after about 1.3 years, if they stay. It assumes that
+  winning a customer costs 15% of their premium, and that new customers claim 10% more.
+
 ## Before we act
 
 1. **Finance** confirms the real expense figure, and how much of it is fixed.
