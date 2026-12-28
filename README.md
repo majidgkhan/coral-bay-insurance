@@ -39,7 +39,31 @@ Models learn from 2024-2025 and are scored on 2026. LightGBM's settings were cho
 | LightGBM | 0.41213 | 265 |
 | **GLM + risk group** | **0.41053** | **387** |
 
-### Limits
+## What to do about it
+
+The **Portfolio optimiser** page turns the finding into a plan. The recommended one offers the
+risk group the price that would earn a 5% profit on them, and leaves everyone else alone.
+
+| Motor profit per year (assuming expenses are 25% of premium) | |
+| --- | --- |
+| 2026, actual | −TT$7.3m |
+| No change, expected | −TT$5.6m |
+| **Recommended plan, expected** | **+TT$20.3m** |
+| Recommended plan, if the whole group leaves | +TT$19.5m |
+
+![Portfolio optimiser page: bell curves of yearly profit. The plan averages TT$19.5 million and doing nothing averages a loss of TT$5.2 million](docs/images/portfolio_optimiser.png)
+
+On the page you can:
+
+- **choose clusters** of customers to reprice or stop insuring, and see which make money
+- **read an underwriting statement** for each year and for your plan
+- **see the risk** in 1,000 simulated years, which allow for the estimates being wrong. The plan
+  made a profit in 90% of them, against 41% for doing nothing
+- **download the action list** of cars to reprice, with the customers to call first
+
+There is also a [one-page summary for managers](docs/manager_summary.md).
+
+## Limits
 
 - The data generator has a problem planted in it on purpose, for the models to find. Real data
   would be messier.
@@ -47,7 +71,9 @@ Models learn from 2024-2025 and are scored on 2026. LightGBM's settings were cho
   partly by looking at 2026, so its 2026 score is a little flattering. I chose the new limit by
   learning from 2024 and checking on 2025: the model expected 178 claims for the group in 2025,
   and there were 182.
-- The cost result is a signal to review the price, not a final price. It leaves out expenses,
+- **Expenses, and how many customers accept a higher price, are assumptions.** Neither is in the
+  data. The page lets you change both.
+- The new prices are a signal, not final prices. Pricing by age and region needs a legal review,
   some 2026 claims are still open, and the model does not allow for rising claim costs.
 
 ## What's in the project
@@ -56,7 +82,7 @@ Models learn from 2024-2025 and are scored on 2026. LightGBM's settings were cho
 | --- | --- |
 | `src/coral_bay/generator` | Creates the synthetic customers, policies, vehicles and claims |
 | `src/coral_bay/warehouse` | Builds a DuckDB warehouse (bronze, silver, gold) and runs quality checks |
-| `src/coral_bay/risk` | Claim frequency, LightGBM, claim severity and pure premium models |
+| `src/coral_bay/risk` | Claim frequency, LightGBM, severity and pure premium models; repricing scenarios and simulation |
 | `src/coral_bay/ai` | Turns a plain-English question into SQL, with guardrails |
 | `streamlit_app.py`, `pages` | The app: executive overview, Ask the data, Model results, Price calculator, Portfolio optimiser |
 | `docs/data_model.md` | The tables and how they connect |
