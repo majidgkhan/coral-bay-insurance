@@ -51,18 +51,24 @@ risk group the price that would earn a 5% profit on them, and leaves everyone el
 | **Recommended plan, expected** | **+TT$20.3m** |
 | Recommended plan, if the whole group leaves | +TT$19.5m |
 
-![Portfolio optimiser page: bell curves of yearly profit. The plan averages TT$19.5 million and doing nothing averages a loss of TT$5.2 million](docs/images/portfolio_optimiser.png)
+![Portfolio optimiser page: the questions the computer asked to find the loss-making group, and a map of Trinidad showing that 5 of 14 regions lost money in 2026](docs/images/portfolio_optimiser.png)
 
 The page opens in a **Simple** view for anyone: the problem, five plans to choose from, what would
-happen, and what to do next, in plain words. In the **Detailed** view, shown above, you can:
+happen, and what to do next, in plain words. In the **Detailed** view, shown above, five steps let you:
 
+- **see how the computer found the loss-making group**, as a tree of yes-or-no questions learned
+  from 2024-2025 and checked on 2026
+- **watch the losses spread** on a map of Trinidad, year by year
 - **build clusters** from region, age, car value, gender, marital status, income, occupation and
   vehicle use, see which make money and which could just be luck, and choose what to do with them
 - **grow a good cluster**, and see how long it takes to earn back the cost of winning customers
+- **see who pays for whom**: how much of the good clusters' profit goes to cover losses
 - **read an underwriting statement** for each year and for your plan
-- **see the risk** in 1,000 simulated years, which allow for the estimates being wrong. The plan
+- **watch 1,000 simulated years** build up, which allow for the estimates being wrong. The plan
   made a profit in 90% of them, against 41% for doing nothing
 - **download the action list** of cars to reprice, with the customers to call first
+
+Map: © OpenStreetMap contributors, through geoBoundaries ([source and licence](docs/maps/README.md)).
 
 There is also a [one-page summary for managers](docs/manager_summary.md).
 

@@ -166,6 +166,37 @@ def choose_action(change: float) -> str:
     return "Offer walk-away price; expect most to leave"
 
 
+def tree_questions(tree: lgb.Booster) -> dict:
+    """The tree as nested yes-or-no questions, to draw how the groups were found.
+
+    A question has "ask", "yes" and "no". A group at the end has "loss_ratio", learned
+    from the years before the test year.
+    """
+    names = tree.feature_name()
+    regions, usages = tree.pandas_categorical
+
+    def ask(node: dict) -> str:
+        name, cut = names[node["split_feature"]], node["threshold"]
+        if name == "driver_age":
+            return f"Is the driver {np.floor(cut):.0f} or under?"
+        if name == "sum_insured":
+            return f"Is the car worth TT${np.floor(cut / 1000) * 1000:,.0f} or less?"
+        values = regions if name == "region" else usages
+        chosen = [values[int(i)] for i in cut.split("||")]
+        return f"Is the {name} {' or '.join(chosen)}?"
+
+    def walk(node: dict) -> dict:
+        if "split_feature" not in node:
+            return {"loss_ratio": node["leaf_value"]}
+        return {
+            "ask": ask(node),
+            "yes": walk(node["left_child"]),
+            "no": walk(node["right_child"]),
+        }
+
+    return walk(tree.dump_model()["tree_info"][0]["tree_structure"])
+
+
 def group_table(
     vehicles: pd.DataFrame,
     tree: lgb.Booster,

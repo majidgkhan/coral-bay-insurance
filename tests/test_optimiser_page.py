@@ -76,7 +76,7 @@ def test_choosing_no_clusters_changes_nothing(app):
     app.multiselect(key="walk_Region").set_value([]).run(timeout=60)
     assert app.metric[0].value == app.metric[1].value
     assert not {"Protected", "Not protected"} & titles(app)
-    open_tab(app, "Action list")
+    open_tab(app, "5. Take action")
     assert "**0 cars**" in text(app)
 
 
@@ -85,7 +85,7 @@ def test_stopping_a_cluster_removes_its_customers(app):
     app.multiselect(key="stop_Region").set_value(["Arima"]).run(timeout=60)
     assert not app.exception
     assert number(app.metric[3]) < 60
-    open_tab(app, "Action list")
+    open_tab(app, "5. Take action")
     listed = app.dataframe[-1].value
     assert set(listed["region"]) == {"Arima"}
     assert set(listed["action"]) == {"Do not renew"}
@@ -119,7 +119,7 @@ def test_at_most_three_details_and_never_none(app):
 
 def test_statement_matches_the_headline(app):
     today, plan = app.metric[0].value, app.metric[1].value
-    open_tab(app, "Financial statement")
+    open_tab(app, "3. See the impact")
     result = app.table[0].value.loc["**Underwriting result**"]
     bracket = lambda x: f"**({x[1:]})**" if x.startswith("-") else f"**{x}**"
     assert result["No change (expected)"] == bracket(today)
@@ -127,7 +127,7 @@ def test_statement_matches_the_headline(app):
 
 
 def test_simulation_runs(app):
-    open_tab(app, "Risk")
+    open_tab(app, "4. Test the risk")
     assert "Out of 1,000 imagined years" in text(app)
 
 
@@ -143,7 +143,7 @@ def test_action_list_shows_other_policies(tiny_warehouse, app, monkeypatch):  # 
         "add_other_policies",
         lambda a: a.assign(other_policies=["home"] + ["none"] * (len(a) - 1)),
     )
-    open_tab(app, "Action list")
+    open_tab(app, "5. Take action")
     assert "For **1** of them" in text(app)
     app.toggle(key="only_other").set_value(True).run(timeout=60)
     assert not app.exception
@@ -208,7 +208,7 @@ def test_growing_a_good_cluster_adds_profit(app):
     assert number(app.metric[1]) > before
     assert app.metric[2].value == nobody  # the worst case has no new customers
     assert "Growing Arima by 50%" in text(app)
-    for tab in ("Financial statement", "Risk", "Action list"):
+    for tab in ("3. See the impact", "4. Test the risk", "5. Take action"):
         open_tab(app, tab)
 
 
@@ -218,3 +218,26 @@ def test_growth_that_costs_too_much_gives_a_warning(app):
     app.multiselect(key="grow_Region").set_value(["Arima"]).run(timeout=60)
     assert "This growth may not pay for itself" in titles(app)
     assert "Not protected" in titles(app)
+
+
+def test_the_computer_explains_what_it_found(app):
+    assert "What the computer found by itself" in [s.value for s in app.subheader]
+    assert "a year it had never seen" in text(app)
+
+
+def test_map_of_losses_can_leave_out_the_risk_group(app):
+    assert "Chaguanas" in text(app).split("regions lost money")[1][:40]
+    app.toggle(key="map_without").set_value(True).run(timeout=60)
+    assert not app.exception
+    assert "0 of 2 regions lost money" in text(app)
+
+
+def test_playing_the_years_ends_on_the_full_result(app, monkeypatch):
+    monkeypatch.setattr("time.sleep", lambda seconds: None)
+    open_tab(app, "4. Test the risk")
+    before = [m.value for m in app.markdown if m.value.startswith("**After")]
+    play = next(b for b in app.button if b.label == "Play the 1,000 years")
+    play.click().run(timeout=60)
+    assert not app.exception
+    assert [m.value for m in app.markdown if m.value.startswith("**After")] == before
+    assert "After 1,000 years" in before[0]

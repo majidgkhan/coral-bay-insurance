@@ -1,0 +1,265 @@
+"""Pictures for the Portfolio optimiser: a map, a question tree, flows and dots.
+
+Each function turns numbers into a chart description. None of them change the numbers.
+"""
+
+import json
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+import pydeck as pdk
+
+from coral_bay.risk.portfolio import Assumptions
+
+MAP_FILE = Path("docs/maps/trinidad_regions.geojson")
+ARIMA = [-61.2825, 10.6325]  # not in the map file: it lies inside Tunapuna-Piarco
+
+GAIN, LOSS, NEUTRAL = "#0068c9", "#d1493f", "#7d8492"
+STRONGEST = 40  # profit per TT$100 of price that gets the strongest colour
+MILLION = 1e6
+
+
+def region_results(
+    vehicles: pd.DataFrame, year: int, assume: Assumptions, with_risk_group: bool
+) -> pd.DataFrame:
+    """Actual profit of each region in one year, and per TT$100 of price."""
+    rows = vehicles[vehicles["year"] == year]
+    if not with_risk_group:
+        rows = rows[rows["risk_group"] == 0]
+    out = rows.groupby("region")[["exposure", "premium", "incurred"]].sum()
+    out["profit"] = out["premium"] * (1 - assume.expenses) - out["incurred"]
+    return out.assign(per_100=100 * out["profit"] / out["premium"])
+
+
+def shade(per_100: float) -> list[int]:
+    """Red for a loss, blue for a profit, grey near zero."""
+    strength = min(abs(per_100) / STRONGEST, 1)
+    end = np.array([0, 104, 201] if per_100 >= 0 else [209, 73, 63])
+    middle = np.array([232, 232, 228])
+    return [int(x) for x in middle + (end - middle) * strength]
+
+
+def _middle(geometry: dict) -> list[float]:
+    """The centre of the largest part of a region, for its label."""
+
+    def area(ring) -> float:
+        x, y = np.array(ring).T
+        return float(np.sum(x[:-1] * y[1:] - x[1:] * y[:-1]) / 2)
+
+    shapes = geometry["coordinates"]
+    rings = (
+        [shapes[0]] if geometry["type"] == "Polygon" else [shape[0] for shape in shapes]
+    )
+    x, y = np.array(max(rings, key=lambda ring: abs(area(ring)))).T
+    cross = x[:-1] * y[1:] - x[1:] * y[:-1]
+    size = 3 * cross.sum()
+    return [
+        float(((x[:-1] + x[1:]) * cross).sum() / size),
+        float(((y[:-1] + y[1:]) * cross).sum() / size),
+    ]
+
+
+def region_map(results: pd.DataFrame) -> pdk.Deck:
+    """Trinidad, with each region coloured by profit for every TT$100 of price."""
+
+    def facts(region: str) -> dict:
+        if region not in results.index:
+            return {"region": region, "colour": [245, 245, 245], "note": "No customers"}
+        row = results.loc[region]
+        word = "profit" if row["profit"] >= 0 else "loss"
+        note = (
+            f"TT${abs(row['per_100']):.0f} {word} for every TT$100 of price<br>"
+            f"TT${abs(row['profit']) / MILLION:.1f}m {word} in total<br>"
+            f"{row['exposure']:,.0f} cars"
+        )
+        return {
+            "region": region,
+            "colour": shade(row["per_100"]),
+            "note": note,
+            "label": f"{row['per_100']:+.0f}",
+        }
+
+    shapes = json.loads(MAP_FILE.read_text())
+    labels = []
+    for feature in shapes["features"]:
+        feature["properties"] = facts(feature["properties"]["region"])
+        place = _middle(feature["geometry"])
+        labels.append(feature["properties"] | {"place": place})
+    arima = facts("Arima") | {"place": ARIMA}
+    line = [90, 90, 90]
+    layers = [
+        pdk.Layer(
+            "GeoJsonLayer",
+            shapes,
+            get_fill_color="properties.colour",
+            get_line_color=line,
+            line_width_min_pixels=1,
+            pickable=True,
+        ),
+        pdk.Layer(
+            "ScatterplotLayer",
+            [arima],
+            get_position="place",
+            get_fill_color="colour",
+            get_line_color=line,
+            get_radius=1,
+            radius_min_pixels=13,
+            stroked=True,
+            line_width_min_pixels=1,
+            pickable=True,
+        ),
+        pdk.Layer(
+            "TextLayer",
+            [x for x in [*labels, arima] if "label" in x],
+            get_position="place",
+            get_text="label",
+            get_size=13,
+            get_color=[25, 25, 25],
+        ),
+    ]
+    return pdk.Deck(
+        layers,
+        initial_view_state=pdk.ViewState(latitude=10.445, longitude=-61.42, zoom=8.45),
+        views=[pdk.View(type="MapView", controller=False)],
+        map_provider=None,  # our own shapes only: nothing is fetched from a map service
+        tooltip={"html": "<b>{region}</b><br>{note}"},
+    )
+
+
+def question_tree(questions: dict, break_even: float) -> dict:
+    """How the computer split customers into groups, from left to right."""
+
+    def node(part: dict, reply: str = "") -> dict:
+        if "ask" in part:
+            words = (
+                part["ask"].replace(" or ", "\nor ")
+                if "region" in part["ask"]
+                else (part["ask"])
+            )
+            return {
+                "name": f"{reply}{words}",
+                "itemStyle": {"color": NEUTRAL, "borderColor": NEUTRAL},
+                "children": [node(part["yes"], "Yes. "), node(part["no"], "No. ")],
+            }
+        cost = 100 * part["loss_ratio"]
+        colour = LOSS if part["loss_ratio"] > break_even else GAIN
+        verdict = "LOSES MONEY" if part["loss_ratio"] > break_even else "Makes money"
+        return {
+            "name": f"{reply.strip()} {verdict}\nClaims TT${cost:.0f} per TT$100",
+            "itemStyle": {"color": colour, "borderColor": colour},
+            "symbolSize": 16,
+        }
+
+    return {
+        "series": [
+            {
+                "type": "tree",
+                "data": [node(questions)],
+                "left": 16,
+                "right": 170,
+                "top": 24,
+                "bottom": 24,
+                "symbol": "circle",
+                "symbolSize": 10,
+                "expandAndCollapse": False,
+                "edgeShape": "polyline",
+                "edgeForkPosition": "88%",
+                "label": {"position": "top", "align": "left", "fontSize": 12},
+                "leaves": {"label": {"position": "right", "align": "left"}},
+                "lineStyle": {"width": 2},
+                "animationDuration": 1200,
+            }
+        ]
+    }
+
+
+def money_flow(flows: pd.DataFrame) -> dict:
+    """A diagram of where the good clusters' profit goes. Widths are TT$ m."""
+    colours = {"good": GAIN, "own": NEUTRAL, "bad": LOSS, "kept": GAIN}
+    nodes = {"Shared pot": NEUTRAL}
+    for row in flows.itertuples():
+        outside = row.target if row.source == "Shared pot" else row.source
+        nodes[outside] = colours[row.kind]
+    amounts = {
+        (r.target if r.source == "Shared pot" else r.source): r.amount
+        for r in flows.itertuples()
+    }
+
+    def label(name: str) -> str:
+        return f"{name} {amounts[name] / MILLION:.1f}" if name in amounts else name
+
+    return {
+        "tooltip": {"valueFormatter": "%.1f"},
+        "series": [
+            {
+                "type": "sankey",
+                "left": 8,
+                "right": 150,
+                "top": 8,
+                "bottom": 8,
+                "nodeGap": 12,
+                "draggable": False,
+                "layoutIterations": 0,
+                "data": [
+                    {"name": label(name), "itemStyle": {"color": colour}}
+                    for name, colour in nodes.items()
+                ],
+                "links": [
+                    {
+                        "source": label(r.source),
+                        "target": label(r.target),
+                        "value": round(float(r.amount) / MILLION, 2),
+                        "lineStyle": {"color": colours[r.kind], "opacity": 0.3},
+                    }
+                    for r in flows.itertuples()
+                ],
+            }
+        ],
+    }
+
+
+def year_bars(years: pd.DataFrame, count: int, width: int = 5) -> dict:
+    """How often each profit came up in the first count years.
+
+    The axes are set by all the years, so the bars grow into place when it is played.
+    """
+    low = width * np.floor(years.min().min() / width)
+    high = width * np.ceil(years.max().max() / width)
+    edges = np.arange(low, high + width, width)
+    most = max(np.histogram(years[name], edges)[0].max() for name in years)
+    data = pd.DataFrame({"profit": [f"{x:.0f}" for x in edges[:-1]]})
+    for name in years:
+        data[name] = np.histogram(years[name][:count], edges)[0]
+    zero = {"xAxis": "0", "label": {"formatter": "Break-even"}}
+    return {
+        "legend": {"top": 0},
+        "grid": {"left": 8, "right": 16, "top": 48, "bottom": 28},
+        "tooltip": {"trigger": "axis"},
+        "dataset": {"source": data},
+        "xAxis": {
+            "type": "category",
+            "name": "Profit in the year (TT$ m)",
+            "nameLocation": "middle",
+            "nameGap": 28,
+        },
+        "yAxis": {
+            "type": "value",
+            "max": int(np.ceil(most / 20) * 20),
+            "name": "Years",
+        },
+        "animationDurationUpdate": 180,
+        "series": [
+            {
+                "type": "bar",
+                "name": name,
+                "encode": {"x": "profit", "y": name},
+                "barGap": "-100%",
+                "itemStyle": {"opacity": 0.6, "borderRadius": 0},
+                "markLine": {"symbol": "none", "silent": True, "data": [zero]}
+                if name == "Your plan" and "0" in set(data["profit"])
+                else {},
+            }
+            for name in years
+        ],
+    }

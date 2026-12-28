@@ -100,3 +100,44 @@ def bridge(
     first = [0.0, *level[:-1], 0.0]
     last = [*level, end]
     return out.assign(low=np.minimum(first, last), high=np.maximum(first, last))
+
+
+def by_cluster(
+    cars: pd.DataFrame,
+    plan: Plan,
+    names: pd.Series,
+    market: Market,
+    assume: Assumptions,
+) -> pd.Series:
+    """Expected profit of each cluster under a plan. They add up to the whole result."""
+    found = {}
+    for name, rows in cars.groupby(names).indices.items():
+        part = Plan(plan.change[rows], plan.removed[rows], plan.new_share[rows])
+        found[name] = outcome(cars.iloc[rows], part, market, assume)["profit"]
+    return pd.Series(found, dtype=float).sort_values(ascending=False)
+
+
+def who_pays(profits: pd.Series, most: int = 5) -> pd.DataFrame:
+    """Where the good clusters' profit goes: to cover losses, or to us.
+
+    One row per flow, through a shared pot. Money in always equals money out. If the good
+    clusters cannot cover the losses, the rest is our own money.
+    """
+
+    def biggest(rows: pd.Series, other: str) -> pd.Series:
+        rows = rows.abs().sort_values(ascending=False)
+        if len(rows) <= most:
+            return rows
+        return pd.concat([rows[:most], pd.Series({other: rows[most:].sum()})])
+
+    good = biggest(profits[profits > 0], "Other good clusters")
+    bad = biggest(profits[profits < 0], "Other loss-making clusters")
+    total = profits.sum()
+    pot = "Shared pot"
+    flows = [(name, pot, x, "good") for name, x in good.items()]
+    if total < 0:
+        flows.append(("Our own money", pot, -total, "own"))
+    flows += [(pot, name, x, "bad") for name, x in bad.items()]
+    if total > 0:
+        flows.append((pot, "Profit we keep", total, "kept"))
+    return pd.DataFrame(flows, columns=["source", "target", "amount", "kind"])

@@ -3,6 +3,7 @@
 The Simple view is for anyone. The Detailed view has clusters, a statement and settings.
 """
 
+import time
 from dataclasses import astuple, replace
 from functools import partial
 
@@ -11,6 +12,13 @@ import pandas as pd
 import streamlit as st
 
 from coral_bay.app import queries
+from coral_bay.app.optimiser_charts import (
+    money_flow,
+    question_tree,
+    region_map,
+    region_results,
+    year_bars,
+)
 from coral_bay.risk import statement
 from coral_bay.risk.frequency import RISK_AGE, RISK_REGIONS, RISK_VALUE, TEST_YEAR
 from coral_bay.risk.portfolio import (
@@ -21,8 +29,11 @@ from coral_bay.risk.portfolio import (
     cluster_names,
     cluster_table,
     fair_prices,
+    fit_groups,
+    group_table,
     real_or_luck,
     set_prices,
+    tree_questions,
     which_details_matter,
 )
 from coral_bay.risk.scenarios import (
@@ -45,7 +56,13 @@ from coral_bay.risk.severity import fit_models, load_claims, load_vehicles
 MILLION = 1e6
 GAIN, LOSS, TOTAL = "#0068c9", "#d1493f", "#7d8492"
 NOTHING = "Do nothing"
-TABS = ["Clusters", "Financial statement", "Risk", "Action list"]
+TABS = [
+    "1. Find clusters",
+    "2. Choose a plan",
+    "3. See the impact",
+    "4. Test the risk",
+    "5. Take action",
+]
 
 st.set_page_config(page_title="Portfolio optimiser", layout="wide")
 st.title("Portfolio optimiser: motor")
@@ -117,6 +134,13 @@ def imagined_years(
 @st.cache_data(ttl=3600)
 def details_that_matter() -> pd.DataFrame:
     return which_details_matter(vehicles)
+
+
+@st.cache_resource(ttl=3600)
+def found_groups():
+    """What the computer finds by itself, learning from the years before the test year."""
+    tree = fit_groups(vehicles[vehicles["year"] < TEST_YEAR])
+    return tree_questions(tree), group_table(vehicles, tree, models, Assumptions())
 
 
 # --- Simple view: the problem, choose a plan, what would happen, what to do next ---
@@ -524,12 +548,90 @@ market = Market(
 cars = set_prices(priced, assume)
 
 headline = st.container()  # filled in below, once the plan is known
-choose, money, risk, action = st.tabs(TABS, key="view", on_change="rerun")
+find, choose, money, risk, action = st.tabs(TABS, key="view", on_change="rerun")
 
-# --- Clusters ---
-with choose:
+# --- Find clusters ---
+if find.open:
+    with find:
+        st.subheader("What the computer found by itself")
+        st.markdown(
+            "A cluster is a group of customers who are alike. To find clusters that lose money, "
+            "the computer tries hundreds of yes-or-no questions, such as *is the driver 22 or "
+            "under?* It keeps the question that best separates expensive customers from cheap "
+            "ones, then asks again inside each half."
+        )
+        questions, groups = found_groups()
+        st.echarts_chart(
+            question_tree(questions, assume.break_even),
+            height=380,
+            key="questions",
+            alt="The questions the computer asked, and the claims cost of each group. The "
+            f"dearest group: {groups['who'].iloc[0]}",
+        )
+        worst = groups.iloc[0]
+        st.markdown(
+            f"**Did it hold up?** It learned only from the years before {TEST_YEAR}. The dearest "
+            f"group cost TT\\${100 * worst['loss_ratio_before']:.0f} in claims for every "
+            f"TT\\$100 of price then, and TT\\${100 * worst['loss_ratio_now']:.0f} in "
+            f"{TEST_YEAR}, a year it had never seen."
+        )
+        st.caption(
+            "The computer was not told about the risk group. The page uses a slightly wider one "
+            f"(under {RISK_AGE}), because the claims show that drivers up to that age cost more."
+        )
+
+        st.subheader("Where are the losses?")
+        all_years = [str(y) for y in sorted(vehicles["year"].unique())]
+
+        @st.fragment
+        def map_of_losses() -> None:
+            with st.container(horizontal=True, vertical_alignment="bottom"):
+                shown_year = st.segmented_control(
+                    "Year",
+                    all_years,
+                    default=all_years[-1],
+                    required=True,
+                    key="map_year",
+                    persist_state="page",
+                )
+                play = st.button("Play the years", icon=":material/play_arrow:")
+            without = st.toggle(
+                "Take out the risk group", key="map_without", persist_state="page"
+            )
+            title, picture = st.empty(), st.empty()
+
+            def draw(year: str) -> None:
+                results = region_results(vehicles, int(year), assume, not without)
+                losing = results.index[results["profit"] < 0].tolist()
+                title.markdown(
+                    f"**{year}: {len(losing)} of {len(results)} regions lost money**"
+                    + (f" ({', '.join(losing)})" if losing else "")
+                )
+                picture.pydeck_chart(
+                    region_map(results),
+                    height=460,
+                    alt=f"Map of profit by region in {year}. Regions that lost money: "
+                    + (", ".join(losing) or "none"),
+                )
+
+            if play:
+                for year in all_years:
+                    draw(year)
+                    time.sleep(1.5)
+            draw(shown_year)
+            st.caption(
+                "The number is the profit or loss for every TT\\$100 of price: blue is a "
+                "profit, red is a loss, and stronger colours are bigger. Point at a region for "
+                "details. Arima is a circle because the map file does not have its border. Map: "
+                "© OpenStreetMap contributors, through geoBoundaries."
+            )
+
+        map_of_losses()
+
+# --- Build clusters and choose a plan ---
+with find:
     matters = details_that_matter()
-    st.subheader("Build your clusters")
+    st.subheader("Build your own clusters")
     picked = st.pills(
         "Describe customers by (choose one, two or three)",
         list(DETAILS),
@@ -785,7 +887,11 @@ with choose:
             alt="Every cluster with its size, claims cost, profit and verdict",
         )
 
-    st.subheader("What do you want to do with them?")
+with choose:
+    st.subheader("What do you want to do with your clusters?")
+    st.caption(
+        f"You grouped customers by: {', '.join(by).lower()}. Change this in step 1."
+    )
     st.caption("Clusters you do not choose keep their price.")
     if {"Gender", "Marital status"} & set(by):
         st.warning(
@@ -946,18 +1052,18 @@ grows = plan.new_share.any()
 
 # --- Headline ---
 with headline:
-    with st.container(horizontal=True):
-        for label, value, text in (
-            ("Expected profit, no change (TT$ m)", today["profit"] / MILLION, None),
-            ("Expected profit, your plan (TT$ m)", result["profit"] / MILLION, None),
-            (
-                "If nobody accepts (TT$ m)",
-                all_leave["profit"] / MILLION,
-                "Everyone who is offered an increase leaves, and no new customers join.",
-            ),
-            ("Customers kept (%)", 100 * result["customers_kept"], None),
-        ):
-            st.metric(label, f"{value:,.1f}", border=True, help=text)
+    figures = (
+        ("Profit, no change (TT$ m)", today["profit"] / MILLION, None),
+        ("Profit, your plan (TT$ m)", result["profit"] / MILLION, None),
+        (
+            "If nobody accepts (TT$ m)",
+            all_leave["profit"] / MILLION,
+            "Everyone who is offered an increase leaves, and no new customers join.",
+        ),
+        ("Customers kept (%)", 100 * result["customers_kept"], None),
+    )
+    for box, (label, value, text) in zip(st.columns(4), figures, strict=True):
+        box.metric(label, f"{value:,.1f}", border=True, help=text)
     if (plan.change > 0).any() or plan.removed.any() or grows:
         if is_protected(cars, plan, market, assume):
             st.success(
@@ -976,9 +1082,43 @@ with headline:
                 icon=":material/warning:",
             )
 
-# --- Financial statement ---
+# --- See the impact ---
 if money.open:
     with money:
+        st.subheader("Who pays for whom?")
+        st.markdown(
+            "Good clusters make a profit, and it goes into a shared pot. Loss-making clusters "
+            "take from the pot. What is left is ours to keep."
+        )
+        sides = zip(
+            st.columns(2),
+            (("If nothing changes", plans["Do nothing"]), ("With your plan", plan)),
+            strict=True,
+        )
+        for side, (title, each) in sides:
+            profits = statement.by_cluster(cars, each, car_names, market, assume)
+            flows = statement.who_pays(profits)
+            total = profits.sum()
+            with side:
+                st.markdown(
+                    f"**{title}: {'a profit' if total >= 0 else 'a loss'} of "
+                    f"{million(total)}**"
+                )
+                st.echarts_chart(
+                    money_flow(flows),
+                    height=380,
+                    key=f"flow_{title}",
+                    alt=f"{title}: "
+                    + ", ".join(
+                        f"{r.source} to {r.target} {r.amount / MILLION:.1f} million"
+                        for r in flows.itertuples()
+                    ),
+                )
+        st.caption(
+            "Expected profit in TT\\$ million. Our own money appears when good clusters cannot "
+            "cover the losses."
+        )
+
         years = sorted(vehicles["year"].unique())
         columns = {
             f"{y} actual": statement.actual(vehicles, y, market, assume) for y in years
@@ -1102,7 +1242,7 @@ if money.open:
             ),
         )
 
-# --- Risk ---
+# --- Test the risk ---
 if risk.open:
     with risk:
         st.subheader("1,000 imagined years")
@@ -1116,6 +1256,52 @@ if risk.open:
             f"Doing nothing makes a profit in {wins['Do nothing']:,}. "
             f"Your plan does better than doing nothing in **{better:,}**."
         )
+
+        @st.fragment
+        def watch() -> None:
+            play = st.button("Play the 1,000 years", icon=":material/play_arrow:")
+            score, picture = st.empty(), st.empty()
+
+            def draw(count: int) -> None:
+                won = (years[:count] > 0).sum()
+                score.markdown(
+                    f"**After {count:,} years:** your plan made a profit in "
+                    f"{won['Your plan']:,}, doing nothing in {won['Do nothing']:,}."
+                )
+                picture.echarts_chart(
+                    year_bars(years, count),
+                    height=360,
+                    alt=f"How often each profit came up in {count:,} imagined years. Your plan "
+                    f"made a profit in {won['Your plan']:,}",
+                )
+
+            if play:  # slowly at first, so each year can be seen, then faster
+                for count in (
+                    1,
+                    2,
+                    3,
+                    5,
+                    8,
+                    12,
+                    20,
+                    30,
+                    50,
+                    80,
+                    120,
+                    200,
+                    350,
+                    550,
+                    800,
+                ):
+                    draw(count)
+                    time.sleep(0.35)
+            draw(len(years))
+            st.caption(
+                "Each imagined year has its own accidents, storms and customer decisions. The "
+                "bars pile up into the bell shape below. This is called a Monte Carlo simulation."
+            )
+
+        watch()
         bells = bell_curves(years)
         top = bells[["Your plan", "Do nothing"]].max().max()
         bells = bells.round({"profit": 2})
@@ -1307,7 +1493,7 @@ Your expense, target profit and cost of winning settings stay fixed. If you grow
                 f"{bars.loc[bars['profit'].idxmax(), 'plan']}",
             )
 
-# --- Action list ---
+# --- Take action ---
 if action.open:
     with action:
         st.caption(
