@@ -84,6 +84,14 @@ only that policy's clauses, names the clause it used, and shows it. This is know
 
 The policies in `docs/policies` are made up.
 
+## Looking after the models
+
+- The [model card](docs/model_card.md) says what the claims models are for, how well they work, their
+  limits, and when to check them again.
+- The **Model health** page compares each year with what the models expected, and marks every check OK,
+  Watch or Act. In 2026 nothing needs action. Two checks say Watch: the risk group's share of cars has
+  tripled, and 18% of the year's claims are still open.
+
 ## Limits
 
 - The data generator has a problem planted in it on purpose, for the models to find. Real data
@@ -103,9 +111,9 @@ The policies in `docs/policies` are made up.
 | --- | --- |
 | `src/coral_bay/generator` | Creates the synthetic customers, policies, vehicles and claims |
 | `src/coral_bay/warehouse` | Builds a DuckDB warehouse (bronze, silver, gold) and runs quality checks |
-| `src/coral_bay/risk` | Claim frequency, LightGBM, severity and pure premium models; repricing scenarios and simulation |
+| `src/coral_bay/risk` | Claim frequency, LightGBM, severity and pure premium models; repricing scenarios and simulation; model health check |
 | `src/coral_bay/ai` | Turns a plain-English question into SQL, with guardrails; answers questions about policies |
-| `streamlit_app.py`, `pages` | The app: executive overview, Ask the data, Model results, Price calculator, Portfolio optimiser, Policy assistant |
+| `streamlit_app.py`, `pages` | The app: executive overview, Ask the data, Model results, Price calculator, Portfolio optimiser, Policy assistant, Model health |
 | `docs/data_model.md` | The tables and how they connect |
 
 **Ask the data** lets an AI write SQL, so every query is checked first. It must be a single
@@ -138,7 +146,3 @@ uv run python -m coral_bay.risk.boosting    # compare the frequency models
 uv run python -m coral_bay.risk.severity    # claim cost and pure premium
 uv run pytest
 ```
-
-## Planned
-
-Model governance.
