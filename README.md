@@ -61,7 +61,8 @@ TT$18.7m, against TT$19.5m.
 
 ![Portfolio optimiser page: the user asks to keep 97 in 100 customers, and the best plan makes TT$20.4 million by raising prices for 5 in every 100 cars](docs/images/portfolio_optimiser.png)
 
-Five steps explain the answer, and let you:
+The page shows both figures side by side, and warns when a plan looks good only if our guesses are
+right. Five steps explain the answer, and let you:
 
 - **see who pays more and why**, and what keeping more customers costs
 - **see how the computer found the loss-making group**, as a tree of yes-or-no questions learned

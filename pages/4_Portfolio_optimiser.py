@@ -67,6 +67,7 @@ TABS = [
 ]
 REACTIONS = {"5 in 100": 0.95, "10 in 100": 0.90, "20 in 100": 0.80, "30 in 100": 0.70}
 LARGEST = {"10%": 0.10, "25%": 0.25, "50%": 0.50, "100%": 1.00, "Fair price": np.inf}
+BIG_GAP = 0.2  # warn if this much of the expected gain is gone in the 1,000 years
 GOOD = {"No": 0.0, "Up to 5%": 0.05, "Up to 10%": 0.10}
 
 st.set_page_config(page_title="Portfolio optimiser", layout="wide")
@@ -166,6 +167,10 @@ def possible_plans(goal: tuple, market: tuple, worse: tuple, assume: tuple):
 def million(x: float) -> str:
     """TT$20.3 million, ready for markdown."""
     return f"TT\\${abs(x) / MILLION:,.1f} million"
+
+
+def profit_or_loss(x: float) -> str:
+    return f"a {'profit' if x >= 0 else 'loss'} of {million(x)}"
 
 
 # --- Assumptions ---
@@ -801,57 +806,66 @@ grows = plan.new_share.any()
 
 # --- Headline ---
 raised = plan.change > 0
+touched = raised.any() or plan.removed.any() or grows
 with headline:
     if not manual:
         size = cars["exposure"].to_numpy()
         more = 100 * size[raised].sum() / size.sum()
-        x, y = today["profit"], result["profit"]
-        st.markdown(
-            f"### The best plan: {'a profit' if y >= 0 else 'a loss'} of {million(y)}"
-        )
+        st.subheader("The best plan for your goal")
         st.markdown(
             f"Raise the price for about **{more:.0f} in every 100** cars, and leave the rest "
-            f"alone. If nothing changes, we expect {'a profit' if x >= 0 else 'a loss'} of "
-            f"{million(x)}."
+            "alone."
             if raised.any()
             else "No price increase meets your limits and adds profit, so all prices stay as "
             "they are. Try keeping fewer customers."
         )
+    st.markdown("**Yearly profit (TT\\$ million)**")
+    boxes = st.columns(5)
     figures = (
-        ("Profit, no change (TT$ m)", today["profit"] / MILLION, None),
-        ("Profit, your plan (TT$ m)", result["profit"] / MILLION, None),
+        ("No change", today["profit"] / MILLION, None),
+        ("Your plan", result["profit"] / MILLION, "If all our guesses are right."),
+        None,  # the 1,000-year average, filled in at the end because it is slow
         (
-            "If nobody accepts (TT$ m)",
+            "If nobody accepts",
             all_leave["profit"] / MILLION,
             "Everyone who is offered an increase leaves, and no new customers join.",
         ),
         ("Customers kept (%)", 100 * result["customers_kept"], None),
     )
-    for box, (label, value, text) in zip(st.columns(4), figures, strict=True):
-        box.metric(label, f"{value:,.1f}", border=True, help=text)
-    if (plan.change > 0).any() or plan.removed.any() or grows:
-        if is_protected(cars, plan, market, assume):
-            st.success(
-                "Your plan only touches customers who are expected to lose money, so you are "
-                "no worse off than today even if they all leave."
-                + (" That holds even if no new customers join." if grows else ""),
-                title="Protected",
-                icon=":material/verified_user:",
-            )
-        else:
-            st.warning(
-                (
-                    "Your plan could cost you money, because it touches customers who are "
-                    "expected to be profitable, leaves fixed expenses uncovered, or wins new "
-                    "customers who cost more than they pay in the first year."
-                    if manual
-                    else "This plan relies on enough customers accepting their increase. Good "
-                    "customers who leave take their profit with them, and some expenses may "
-                    "stay. Look at step 4 before you decide."
-                ),
-                title="Not protected",
-                icon=":material/warning:",
-            )
+    for box, figure in zip(boxes, figures, strict=True):
+        if figure:
+            box.metric(figure[0], f"{figure[1]:,.1f}", border=True, help=figure[2])
+    AVERAGE = "1,000-year average"
+    average_help = (
+        "The average of 1,000 imagined years that allow for our guesses being wrong, "
+        "and for those who accept an increase having more claims."
+    )
+    average_box = boxes[2].empty()
+    average_box.metric(AVERAGE, "...", border=True, help=average_help)
+    verdict, compared = st.empty(), st.empty()
+    protected = is_protected(cars, plan, market, assume)
+    if touched and protected:
+        verdict.success(
+            "Your plan only touches customers who are expected to lose money, so you are "
+            "no worse off than today even if they all leave."
+            + (" That holds even if no new customers join." if grows else ""),
+            title="Protected",
+            icon=":material/verified_user:",
+        )
+    elif touched:
+        verdict.warning(
+            (
+                "Your plan could cost you money, because it touches customers who are "
+                "expected to be profitable, leaves fixed expenses uncovered, or wins new "
+                "customers who cost more than they pay in the first year."
+                if manual
+                else "This plan relies on enough customers accepting their increase. Good "
+                "customers who leave take their profit with them, and some expenses may "
+                "stay."
+            ),
+            title="Not protected",
+            icon=":material/warning:",
+        )
 
 # --- The computer's plan: who pays more, and what each limit costs ---
 if not manual and plan_tab.open:
@@ -861,7 +875,7 @@ if not manual and plan_tab.open:
         up = groups[groups["raised"]]
         why_text = {
             "Risk group": "They cost far more than they pay",
-            "Others expected to lose money": "We expect them to cost a little more than they pay",
+            "Others expected to lose money": "We expect a small loss on them",
             "Good customers": "It earns more than we lose from those who leave",
         }
         if len(up):
@@ -1448,3 +1462,37 @@ if action.open:
 - **Other policies are not counted.** If a customer leaves and takes their home policy too, we lose a little more.
 - **The data is made up** for practice. No real customers are shown."""
         )
+
+# --- The slow part of the headline: does the plan hold up if our guesses are wrong? ---
+years = imagined_years(
+    plan.change, plan.removed, plan.new_share, astuple(market), astuple(assume)
+)
+average = years.mean()
+average_box.metric(
+    AVERAGE, f"{average['Your plan']:,.1f}", border=True, help=average_help
+)
+hoped = (result["profit"] - today["profit"]) / MILLION
+likely = average["Your plan"] - average["Do nothing"]
+if touched and not protected and hoped > 0 and likely < (1 - BIG_GAP) * hoped:
+    verdict.warning(
+        f"**This plan looks good only if our guesses are right.** Then it makes "
+        f"{million(result['profit'])}. Over 1,000 imagined years that allow for wrong guesses, "
+        f"it averages {profit_or_loss(average['Your plan'] * MILLION)}. The usual reason: "
+        "the customers who accept an increase may have more claims than those who leave.",
+        title="Not protected",
+        icon=":material/warning:",
+    )
+if not manual and goal.good and touched:
+    safe = best_prices(cars, replace(goal, good=0.0), market, assume)
+    safe_years = imagined_years(
+        safe.change, safe.removed, safe.new_share, astuple(market), astuple(assume)
+    )["Your plan"]
+    ahead = (years["Your plan"] > safe_years).sum()
+    compared.info(
+        f"If good customers' prices stay the same, the best plan averages "
+        f"{profit_or_loss(safe_years.mean() * MILLION)}. Your plan averages "
+        f"{profit_or_loss(average['Your plan'] * MILLION)}, and does better in **{ahead:,} of "
+        "the 1,000 years**.",
+        title="Is the extra risk worth it?",
+        icon=":material/balance:",
+    )

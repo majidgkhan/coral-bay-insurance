@@ -60,7 +60,7 @@ def open_tab(app, name):
 
 
 def test_default_plan_is_protected_and_beats_today(app):
-    today, plan, nobody = (number(m) for m in app.metric[:3])
+    today, plan, _, nobody = (number(m) for m in app.metric[:4])
     assert app.multiselect(key="walk_Region").value == ["Risk group"]
     assert plan > today
     assert nobody > today
@@ -86,7 +86,7 @@ def test_stopping_a_cluster_removes_its_customers(app):
     app.multiselect(key="walk_Region").set_value([])
     app.multiselect(key="stop_Region").set_value(["Arima"]).run(timeout=60)
     assert not app.exception
-    assert number(app.metric[3]) < 60
+    assert number(app.metric[4]) < 60
     open_tab(app, "5. Take action")
     listed = app.dataframe[-1].value
     assert set(listed["region"]) == {"Arima"}
@@ -164,12 +164,13 @@ def ask(page, **wants):
 
 
 def test_the_page_opens_with_a_plan_that_meets_the_goal(best):
-    today, plan, nobody, kept = (number(m) for m in best.metric[:4])
+    today, plan, average, nobody, kept = (number(m) for m in best.metric[:5])
     assert plan > today
     assert nobody > today
     assert kept >= 97
+    assert today < average < plan
     assert "Protected" in titles(best)
-    assert "The best plan" in text(best)
+    assert "The best plan for your goal" in [s.value for s in best.subheader]
 
 
 def test_keeping_fewer_customers_makes_more_profit(best):
@@ -177,7 +178,7 @@ def test_keeping_fewer_customers_makes_more_profit(best):
     for keep in (99, 90, 80):
         ask(best, keep=keep)
         results.append(number(best.metric[1]))
-        assert number(best.metric[3]) >= keep - 0.05
+        assert number(best.metric[4]) >= keep - 0.05
     assert results == sorted(results)
     assert results[0] < results[-1]
 
@@ -226,13 +227,13 @@ def test_settings_survive_a_change_of_mode(best):
 
 def test_growing_a_good_cluster_adds_profit(app):
     before = number(app.metric[1])
-    nobody = app.metric[2].value
+    nobody = app.metric[3].value
     assert "Risk group" not in app.multiselect(key="grow_Region").options
     app.multiselect(key="grow_Region").set_value(["Arima"]).run(timeout=60)
     app.slider(key="grow_by").set_value(50).run(timeout=60)
     assert not app.exception
     assert number(app.metric[1]) > before
-    assert app.metric[2].value == nobody  # the worst case has no new customers
+    assert app.metric[3].value == nobody  # the worst case has no new customers
     assert "Growing Arima by 50%" in text(app)
     for tab in ("3. See the impact", "4. Test the risk", "5. Take action"):
         open_tab(app, tab)
@@ -269,3 +270,23 @@ def test_playing_the_years_ends_on_the_full_result(app, monkeypatch):
     assert not app.exception
     assert [m.value for m in app.markdown if m.value.startswith("**After")] == before
     assert "After 1,000 years" in before[0]
+
+
+def boxes(app) -> str:
+    return " ".join(b.value for b in [*app.warning, *app.info])
+
+
+def test_a_plan_that_relies_on_our_guesses_gets_a_warning(best):
+    assert "only if our guesses are right" not in boxes(best)
+    assert "Is the extra risk worth it?" not in titles(best)
+    ask(best, keep=80, good="Up to 10%", reaction="5 in 100")
+    assert "only if our guesses are right" in boxes(best)
+    assert "Is the extra risk worth it?" in titles(best)
+    assert "of the 1,000 years" in boxes(best)
+
+
+def test_the_average_matches_the_risk_step(best):
+    shown = number(best.metric[2])
+    open_tab(best, "4. Test the risk")
+    table = next(d.value for d in best.dataframe if "chance" in d.value)
+    assert table["average"].iloc[0] == pytest.approx(shown, abs=0.051)
