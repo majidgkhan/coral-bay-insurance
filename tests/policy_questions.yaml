@@ -1,0 +1,39 @@
+# Questions a customer or a new member of staff might ask, and the clause with the answer.
+# "tune" questions may be used to improve the search. "check" questions are only for scoring.
+tune:
+  - {q: "I left the keys in the ignition and my car was stolen. Am I covered?", policy: motor, clause: 4}
+  - {q: "How much do I pay myself after a crash?", policy: motor, clause: 8}
+  - {q: "A stone cracked my windshield. Will you pay?", policy: motor, clause: 5}
+  - {q: "Can I use my private car for food deliveries?", policy: motor, clause: 9}
+  - {q: "Can my 19 year old son drive my car?", policy: motor, clause: 1}
+  - {q: "Do I get money back if I stop my insurance early?", policy: motor, clause: 14}
+  - {q: "Will you pay for a hotel while my house is being repaired?", policy: home, clause: 12}
+  - {q: "We are going abroad for three months. Is the house still covered?", policy: home, clause: 6}
+  - {q: "Is my diamond ring covered?", policy: home, clause: 7}
+  - {q: "Termites ate my roof beams. Can I claim?", policy: home, clause: 11}
+  - {q: "What is the excess for hurricane damage to my home?", policy: home, clause: 8}
+  - {q: "My cashier stole from the shop. Is that covered?", policy: commercial_property, clause: 7}
+  - {q: "Do you cover lost sales while the shop is shut after a fire?", policy: commercial_property, clause: 9}
+  - {q: "Hackers locked our computers. Are we insured?", policy: commercial_property, clause: 13}
+check:
+  - {q: "What happens if I was drunk when I crashed?", policy: motor, clause: 10}
+  - {q: "My engine stopped working. Do you pay for that?", policy: motor, clause: 11}
+  - {q: "How long do I have to report an accident?", policy: motor, clause: 13}
+  - {q: "Someone was hurt when I hit them. What is the most you will pay?", policy: motor, clause: 7}
+  - {q: "I drove through a flooded road and the car died. Am I covered?", policy: motor, clause: 6}
+  - {q: "Will my bonus go down if I claim?", policy: motor, clause: 12}
+  - {q: "When is my car written off?", policy: motor, clause: 2}
+  - {q: "The river came into my living room. Is that covered?", policy: home, clause: 4}
+  - {q: "My tenant stole my television. Will you pay?", policy: home, clause: 5}
+  - {q: "Should I insure the house for its market price?", policy: home, clause: 10}
+  - {q: "There was a tremor and the walls cracked. Is that covered?", policy: home, clause: 9}
+  - {q: "Can I put my house on Airbnb?", policy: home, clause: 14}
+  - {q: "How much cash in the till is insured?", policy: commercial_property, clause: 8}
+  - {q: "Stock on the floor got wet when the water rose. Will you pay?", policy: commercial_property, clause: 5}
+  - {q: "How often must the extinguishers be checked?", policy: commercial_property, clause: 3}
+  - {q: "We are renovating the warehouse. Do we need to tell you?", policy: commercial_property, clause: 12}
+not_in_documents:
+  - {q: "Do you sell life insurance?", policy: motor}
+  - {q: "What is the capital of Trinidad?", policy: motor}
+  - {q: "Does my home policy cover my dog's vet bills?", policy: home}
+  - {q: "What interest rate do you charge if I pay monthly?", policy: commercial_property}

@@ -66,6 +66,24 @@ happen, and what to do next, in plain words. In the **Detailed** view, shown abo
 
 There is also a [one-page summary for managers](docs/manager_summary.md).
 
+## Policy assistant
+
+Ask what a motor, home or commercial property policy covers, in plain English. An AI answers using
+only that policy's clauses, names the clause it used, and shows it. This is known as RAG
+(retrieval-augmented generation).
+
+- Plain code checks every answer. If the AI names a clause it was not given, or a number that is not
+  in the clause, the answer is not shown.
+- If the policy does not answer the question, it says so.
+- On 16 questions kept back for testing, search alone put the right clause in its top five for 13.
+  So the AI reads the whole policy when it is short, and it answered all 16 from the right clause. It
+  also declined 4 questions the policies do not cover. This is a small test, and I wrote both the
+  policies and the questions, so expect lower scores on real ones.
+- The checks cannot catch a clause that is quoted correctly but misunderstood, so the clause is always
+  shown beside the answer.
+
+The policies in `docs/policies` are made up.
+
 ## Limits
 
 - The data generator has a problem planted in it on purpose, for the models to find. Real data
@@ -86,8 +104,8 @@ There is also a [one-page summary for managers](docs/manager_summary.md).
 | `src/coral_bay/generator` | Creates the synthetic customers, policies, vehicles and claims |
 | `src/coral_bay/warehouse` | Builds a DuckDB warehouse (bronze, silver, gold) and runs quality checks |
 | `src/coral_bay/risk` | Claim frequency, LightGBM, severity and pure premium models; repricing scenarios and simulation |
-| `src/coral_bay/ai` | Turns a plain-English question into SQL, with guardrails |
-| `streamlit_app.py`, `pages` | The app: executive overview, Ask the data, Model results, Price calculator, Portfolio optimiser |
+| `src/coral_bay/ai` | Turns a plain-English question into SQL, with guardrails; answers questions about policies |
+| `streamlit_app.py`, `pages` | The app: executive overview, Ask the data, Model results, Price calculator, Portfolio optimiser, Policy assistant |
 | `docs/data_model.md` | The tables and how they connect |
 
 **Ask the data** lets an AI write SQL, so every query is checked first. It must be a single
@@ -108,7 +126,7 @@ uv run python -m coral_bay.warehouse.build    # build the warehouse
 uv run streamlit run streamlit_app.py         # open the app
 ```
 
-Only **Ask the data** needs an API key. Put one of these in a file named `.env`, which git
+Only **Ask the data** and the **Policy assistant** need an API key. Put one of these in a file named `.env`, which git
 ignores: `GROQ_API_KEY`, `GEMINI_API_KEY`, `OPENROUTER_API_KEY` or `GITHUB_MODELS_TOKEN`.
 Groq is the default. To use another, also set `LLM_PROVIDER` to `gemini`, `openrouter` or
 `github`.
@@ -123,4 +141,4 @@ uv run pytest
 
 ## Planned
 
-A RAG assistant for policy documents, and model governance.
+Model governance.
