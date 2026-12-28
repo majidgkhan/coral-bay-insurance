@@ -41,32 +41,39 @@ Models learn from 2024-2025 and are scored on 2026. LightGBM's settings were cho
 
 ## What to do about it
 
-The **Portfolio optimiser** page turns the finding into a plan. The recommended one offers the
-risk group the price that would earn a 5% profit on them, and leaves everyone else alone.
+On the **Portfolio optimiser** page you say what you want: how many customers to keep, the biggest
+increase allowed, and whether good customers may pay more. The computer then finds the most
+profitable price for every car within those limits. Its answers are tested against trying 200
+prices for each car.
 
 | Motor profit per year (assuming expenses are 25% of premium) | |
 | --- | --- |
 | 2026, actual | −TT$7.3m |
 | No change, expected | −TT$5.6m |
-| **Recommended plan, expected** | **+TT$20.3m** |
-| Recommended plan, if the whole group leaves | +TT$19.5m |
+| **Best plan that keeps 97% of customers, expected** | **+TT$20.4m** |
+| The same plan, if everyone offered an increase leaves | +TT$19.5m |
+| Keep 90%, and let good customers pay up to 10% more, expected | +TT$28.4m |
 
-![Portfolio optimiser page: the questions the computer asked to find the loss-making group, and a map of Trinidad showing that 5 of 14 regions lost money in 2026](docs/images/portfolio_optimiser.png)
+By default only customers expected to lose money pay more. The last row earns more, but it relies on
+an assumption: that 90% of customers accept a 10% increase. No data here can confirm that.
 
-The page opens in a **Simple** view for anyone: the problem, five plans to choose from, what would
-happen, and what to do next, in plain words. In the **Detailed** view, shown above, five steps let you:
+![Portfolio optimiser page: the user asks to keep 97 in 100 customers, and the best plan makes TT$20.4 million by raising prices for 5 in every 100 cars](docs/images/portfolio_optimiser.png)
 
+Five steps explain the answer, and let you:
+
+- **see who pays more and why**, and what keeping more customers costs
 - **see how the computer found the loss-making group**, as a tree of yes-or-no questions learned
   from 2024-2025 and checked on 2026
 - **watch the losses spread** on a map of Trinidad, year by year
-- **build clusters** from region, age, car value, gender, marital status, income, occupation and
-  vehicle use, see which make money and which could just be luck, and choose what to do with them
-- **grow a good cluster**, and see how long it takes to earn back the cost of winning customers
 - **see who pays for whom**: how much of the good clusters' profit goes to cover losses
 - **read an underwriting statement** for each year and for your plan
 - **watch 1,000 simulated years** build up, which allow for the estimates being wrong. The plan
   made a profit in 90% of them, against 41% for doing nothing
 - **download the action list** of cars to reprice, with the customers to call first
+
+Prefer to decide yourself? Switch to **I do** to build clusters from region, age, car value, gender,
+marital status, income, occupation and vehicle use, see which could just be luck, and choose which to
+reprice, stop or grow.
 
 Map: © OpenStreetMap contributors, through geoBoundaries ([source and licence](docs/maps/README.md)).
 

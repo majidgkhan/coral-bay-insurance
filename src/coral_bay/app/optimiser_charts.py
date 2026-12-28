@@ -263,3 +263,101 @@ def year_bars(years: pd.DataFrame, count: int, width: int = 5) -> dict:
             for name in years
         ],
     }
+
+
+def price_bars(groups: pd.DataFrame) -> dict:
+    """The average yearly price of each group that gets an increase, now and after."""
+    data = groups[["who", "price_now", "new_price"]].round(0)
+    return {
+        "legend": {"top": 0},
+        "tooltip": {"trigger": "axis", "valueFormatter": "TT$%,.0f"},
+        "grid": {"left": 8, "right": 72, "top": 36, "bottom": 8},
+        "dataset": {"source": data.astype({"who": str})},
+        "xAxis": {"type": "value", "axisLabel": {"show": False}},
+        "yAxis": {"type": "category", "inverse": True, "axisLabel": {"interval": 0}},
+        "series": [
+            {
+                "type": "bar",
+                "name": name,
+                "encode": {"x": column, "y": "who"},
+                "itemStyle": {"color": colour},
+                "label": {"show": True, "position": "right", "formatter": "TT$%,.0f"},
+            }
+            for name, column, colour in (
+                ("Average price now", "price_now", NEUTRAL),
+                ("Average price in the plan", "new_price", GAIN),
+            )
+        ],
+    }
+
+
+def increase_bars(increases: pd.Series) -> dict:
+    """The average increase of each cluster, in percent."""
+    data = pd.DataFrame(
+        {"cluster": increases.index, "increase": (100 * increases).round(1).to_numpy()}
+    )
+    return {
+        "grid": {"left": 8, "right": 56, "top": 8, "bottom": 8},
+        "dataset": {"source": data},
+        "xAxis": {"type": "value", "axisLabel": {"show": False}},
+        "yAxis": {"type": "category", "inverse": True, "axisLabel": {"interval": 0}},
+        "series": [
+            {
+                "type": "bar",
+                "name": "Average increase (%)",
+                "encode": {"x": "increase", "y": "cluster"},
+                "itemStyle": {"color": GAIN},
+                "label": {"show": True, "position": "right", "formatter": "%+.1f"},
+            }
+        ],
+    }
+
+
+def trade_off_curve(curve: pd.DataFrame, keep: int) -> dict:
+    """Best profit against the share of customers to keep, with the user's choice."""
+    data = pd.DataFrame(
+        {
+            "keep": [f"{100 * x:.0f}" for x in curve["keep"]],
+            "expected": (curve["profit"] / MILLION).round(1),
+            "worse": (curve["profit_if_worse"] / MILLION).round(1),
+        }
+    )
+    yours = float(data.loc[data["keep"] == str(keep), "expected"].iloc[0])
+    return {
+        "legend": {"top": 0},
+        "tooltip": {"trigger": "axis", "valueFormatter": "%.1f"},
+        "grid": {"left": 8, "right": 24, "top": 56, "bottom": 32},
+        "dataset": {"source": data},
+        "xAxis": {
+            "type": "category",
+            "name": "Keep at least this many customers in every 100",
+            "nameLocation": "middle",
+            "nameGap": 28,
+        },
+        "yAxis": {"type": "value", "name": "Profit (TT$ m)"},
+        "series": [
+            {
+                "type": "line",
+                "name": "Expected",
+                "encode": {"x": "keep", "y": "expected"},
+                "itemStyle": {"color": GAIN},
+                "markPoint": {
+                    "symbol": "circle",
+                    "symbolSize": 16,
+                    "data": [{"coord": [str(keep), yours]}],
+                    "label": {
+                        "show": True,
+                        "position": "top",
+                        "formatter": f"Your plan {yours:.1f}",
+                    },
+                },
+            },
+            {
+                "type": "line",
+                "name": "If more customers leave",
+                "encode": {"x": "keep", "y": "worse"},
+                "itemStyle": {"color": NEUTRAL},
+                "lineStyle": {"type": "dashed"},
+            },
+        ],
+    }

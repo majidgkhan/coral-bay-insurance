@@ -1,5 +1,6 @@
 """The Portfolio optimiser page."""
 
+import time
 from pathlib import Path
 
 import numpy as np
@@ -14,7 +15,7 @@ PAGE = str(Path(__file__).parent.parent / "pages" / "4_Portfolio_optimiser.py")
 
 
 @pytest.fixture
-def simple(tiny_warehouse, monkeypatch):  # noqa: F811
+def best(tiny_warehouse, monkeypatch):  # noqa: F811
     df = made_up_table()
     ids = [f"PO{i}" for i in range(len(df))]
     df = df.assign(policy_id=ids, vehicle_id=ids, status="active")
@@ -33,10 +34,11 @@ def simple(tiny_warehouse, monkeypatch):  # noqa: F811
 
 
 @pytest.fixture
-def app(simple):
-    simple.segmented_control(key="mode").set_value("Detailed").run(timeout=60)
-    assert not simple.exception
-    return simple
+def app(best):
+    """The page when the user sets the prices, cluster by cluster."""
+    best.segmented_control(key="mode").set_value("I do").run(timeout=60)
+    assert not best.exception
+    return best
 
 
 def number(metric) -> float:
@@ -150,52 +152,76 @@ def test_action_list_shows_other_policies(tiny_warehouse, app, monkeypatch):  # 
     assert list(app.dataframe[-1].value["other_policies"]) == ["home"]
 
 
-PLANS = {
-    "Charge the risk group a fair price": "We can afford to lose these customers",
-    "Raise the risk group's price by up to 25%": "We can afford to lose these customers",
-    "Stop insuring the risk group": "We can afford to lose these customers",
-    "Raise everyone's price by 10%": "Be careful with this plan",
-    "Do nothing": "This is where we are today",
-}
+def ask(page, **wants):
+    """Set the goal and press the button."""
+    for key, value in wants.items():
+        kind = {"keep": page.slider, "largest": page.select_slider}
+        kind.get(key, page.segmented_control)(key=key).set_value(value)
+    find = next(b for b in page.button if b.label == "Find the best plan")
+    find.click().run(timeout=60)
+    assert not page.exception
+    return page
 
 
-@pytest.mark.parametrize("plan, title", PLANS.items())
-def test_simple_view_judges_each_plan(simple, plan, title):
-    simple.radio(key="choice").set_value(plan).run(timeout=60)
-    assert not simple.exception
-    boxes = [*simple.success, *simple.warning, *simple.info]
-    assert [box.title for box in boxes] == [title]
-    assert not simple.sidebar.slider  # no settings to understand
+def test_the_page_opens_with_a_plan_that_meets_the_goal(best):
+    today, plan, nobody, kept = (number(m) for m in best.metric[:4])
+    assert plan > today
+    assert nobody > today
+    assert kept >= 97
+    assert "Protected" in titles(best)
+    assert "The best plan" in text(best)
 
 
-def test_simple_view_uses_plain_words(simple):
-    shown = text(simple).lower()
-    for word in ("walk-away", "loss ratio", "combined ratio", "cluster", "exposure"):
-        assert word not in shown
+def test_keeping_fewer_customers_makes_more_profit(best):
+    results = []
+    for keep in (99, 90, 80):
+        ask(best, keep=keep)
+        results.append(number(best.metric[1]))
+        assert number(best.metric[3]) >= keep - 0.05
+    assert results == sorted(results)
+    assert results[0] < results[-1]
 
 
-def test_simple_and_detailed_agree(simple):
-    before = [(m.label, m.value) for m in simple.metric[:2]]
-    simple.segmented_control(key="mode").set_value("Detailed").run(timeout=60)
-    for (label, value), metric in zip(before, simple.metric[:2], strict=True):
-        assert float(value[3:-1].replace(",", "")) == abs(number(metric))
-        assert ("loss" if number(metric) < 0 else "profit") in label
+def test_raising_good_customers_earns_more_but_is_not_protected(best):
+    ask(best, keep=85, reaction="5 in 100")
+    before = number(best.metric[1])
+    ask(best, good="Up to 10%")
+    assert number(best.metric[1]) > before
+    assert "Not protected" in titles(best)
 
 
-def test_more_leavers_keep_fewer_customers(simple):
-    kept = lambda: float(simple.metric[2].value.split()[0])
-    simple.radio(key="choice").set_value("Raise everyone's price by 10%")
-    simple.segmented_control(key="reaction").set_value("Few leave").run(timeout=60)
-    few = kept()
-    simple.segmented_control(key="reaction").set_value("Many leave").run(timeout=60)
-    assert kept() < few
+def test_keeping_everyone_changes_nothing(best):
+    ask(best, keep=100)
+    assert best.metric[0].value == best.metric[1].value
+    assert "all prices stay as they are" in text(best)
+    for tab in ("3. See the impact", "4. Test the risk", "5. Take action"):
+        open_tab(best, tab)
+    assert "**0 cars**" in text(best)
 
 
-def test_detailed_settings_survive_a_look_at_the_simple_view(app):
-    app.slider(key="expenses").set_value(30).run(timeout=60)
-    app.segmented_control(key="mode").set_value("Simple").run(timeout=60)
-    app.segmented_control(key="mode").set_value("Detailed").run(timeout=60)
-    assert app.slider(key="expenses").value == 30
+def test_no_increase_is_above_the_limit(best):
+    ask(best, keep=80, largest="25%", good="Up to 5%")
+    open_tab(best, "5. Take action")
+    assert best.dataframe[-1].value["change_percent"].max() <= 25
+
+
+def test_every_step_works_for_the_best_plan(best):
+    for tab in ("2. Why these customers", "3. See the impact", "4. Test the risk"):
+        open_tab(best, tab)
+    open_tab(best, "5. Take action")
+    assert len(best.dataframe[-1].value)
+
+
+def test_settings_survive_a_change_of_mode(best):
+    ask(best, keep=90, reaction="20 in 100")
+    best.slider(key="expenses").set_value(30).run(timeout=60)
+    plan = best.metric[1].value
+    best.segmented_control(key="mode").set_value("I do").run(timeout=60)
+    assert best.segmented_control(key="reaction").value == "20 in 100"
+    best.segmented_control(key="mode").set_value("The computer").run(timeout=60)
+    assert best.slider(key="expenses").value == 30
+    assert best.slider(key="keep").value == 90
+    assert best.metric[1].value == plan
 
 
 def test_growing_a_good_cluster_adds_profit(app):
@@ -221,11 +247,12 @@ def test_growth_that_costs_too_much_gives_a_warning(app):
 
 
 def test_the_computer_explains_what_it_found(app):
-    assert "What the computer found by itself" in [s.value for s in app.subheader]
+    open_tab(app, "2. Why these customers")
     assert "a year it had never seen" in text(app)
 
 
 def test_map_of_losses_can_leave_out_the_risk_group(app):
+    open_tab(app, "2. Why these customers")
     assert "Chaguanas" in text(app).split("regions lost money")[1][:40]
     app.toggle(key="map_without").set_value(True).run(timeout=60)
     assert not app.exception
@@ -233,7 +260,8 @@ def test_map_of_losses_can_leave_out_the_risk_group(app):
 
 
 def test_playing_the_years_ends_on_the_full_result(app, monkeypatch):
-    monkeypatch.setattr("time.sleep", lambda seconds: None)
+    wait = time.sleep  # shorter, not zero: the test tool itself needs to wait
+    monkeypatch.setattr("time.sleep", lambda seconds: wait(min(seconds, 0.01)))
     open_tab(app, "4. Test the risk")
     before = [m.value for m in app.markdown if m.value.startswith("**After")]
     play = next(b for b in app.button if b.label == "Play the 1,000 years")
