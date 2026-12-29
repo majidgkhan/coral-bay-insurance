@@ -93,7 +93,7 @@ takes, what it could cost and which result would change the decision.
 - Extra claims matter more than customers leaving, and one year is too short to measure a small rise
   in claims. The page says so.
 
-See the [one-page trial plan](docs/trial_plan.md).
+See the [trial plan](docs/trial_plan.md).
 
 ## Policy assistant
 

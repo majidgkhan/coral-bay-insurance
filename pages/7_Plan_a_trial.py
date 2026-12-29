@@ -346,7 +346,7 @@ st.markdown(
 4. **Wait until the end to decide.** Stopping as soon as the result looks good lets luck decide."""
 )
 st.download_button(
-    "Download the one-page plan",
+    "Download the trial plan",
     one_page(book, drop, each, groups, assume),
     "trial_plan.md",
     "text/markdown",
