@@ -164,6 +164,19 @@ def standard_plans(cars: pd.DataFrame) -> dict[str, Plan]:
     }
 
 
+def next_year(
+    vehicles: pd.DataFrame, models: Models, assume: Assumptions
+) -> pd.DataFrame:
+    """Every car on an active policy, priced for its next full year, a year older."""
+    now = vehicles[(vehicles["year"] == TEST_YEAR) & (vehicles["status"] == "active")]
+    nxt = now.assign(
+        driver_age=now["driver_age"] + 1,
+        premium=now["premium"] / now["exposure"],
+        exposure=1.0,
+    )
+    return add_prices(add_risk_group(add_bands(nxt)), models, assume)
+
+
 def renewal_list(
     vehicles: pd.DataFrame,
     models: Models,
@@ -174,13 +187,7 @@ def renewal_list(
 
     Each car is priced for its next full year, when the driver is a year older.
     """
-    now = vehicles[(vehicles["year"] == TEST_YEAR) & (vehicles["status"] == "active")]
-    nxt = now.assign(
-        driver_age=now["driver_age"] + 1,
-        premium=now["premium"] / now["exposure"],
-        exposure=1.0,
-    )
-    cars = add_prices(add_risk_group(add_bands(nxt)), models, assume)
+    cars = next_year(vehicles, models, assume)
     plan = planner(cars)
     change, removed = plan.change, plan.removed
     out = pd.DataFrame(
@@ -303,6 +310,35 @@ def draw_reality(rng, market: Market, doubt: Doubt) -> tuple[Market, np.ndarray]
     return replace(
         market, accept_10=float(np.clip(accept, 0, 1)), adverse=adverse
     ), error
+
+
+def claim_years(
+    cars: pd.DataFrame,
+    models: Models,
+    market: Market,
+    doubt: Doubt,
+    years: int,
+    seed: int,
+    bad_year: float = 0.05,
+):
+    """Random years, one at a time: each car's claims, each customer's mood, the truth.
+
+    A customer stays if their mood, from 0 to 1, is below the share who accept.
+    """
+    rng = np.random.default_rng(seed)
+    rate = predict(models.frequency, cars).to_numpy() * models.share
+    each = models.severity.predict(cars).to_numpy()
+    shape = 1 / models.severity.scale
+    in_group = cars["risk_group"].to_numpy() == 1
+    for _ in range(years):
+        count = rng.poisson(rate)
+        cost = np.zeros(len(cars))
+        hit = count > 0
+        cost[hit] = rng.gamma(shape * count[hit], each[hit] / shape)
+        real, error = draw_reality(rng, market, doubt)
+        shared = (1 + market.claims_shock) * rng.lognormal(-(bad_year**2) / 2, bad_year)
+        cost *= shared * np.where(in_group, error[0] * error[1], error[0])
+        yield cost, rng.random(len(cars)), real
 
 
 def simulate(

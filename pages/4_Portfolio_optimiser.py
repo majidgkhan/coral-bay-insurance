@@ -23,8 +23,21 @@ from coral_bay.app.optimiser_charts import (
     year_bars,
 )
 from coral_bay.risk import statement
+from coral_bay.risk.customers import (
+    load_holdings,
+    load_lines,
+    load_owners,
+    remove_lowest_scores,
+)
 from coral_bay.risk.frequency import RISK_AGE, RISK_REGIONS, RISK_VALUE, TEST_YEAR
-from coral_bay.risk.optimise import Goal, best_prices, trade_off, who_pays_more
+from coral_bay.risk.optimise import (
+    Goal,
+    bad_year_average,
+    best_prices,
+    safest_prices,
+    trade_off,
+    who_pays_more,
+)
 from coral_bay.risk.portfolio import (
     DETAILS,
     RISK_CLUSTER,
@@ -67,6 +80,14 @@ TABS = [
 ]
 REACTIONS = {"5 in 100": 0.95, "10 in 100": 0.90, "20 in 100": 0.80, "30 in 100": 0.70}
 LARGEST = {"10%": 0.10, "25%": 0.25, "50%": 0.50, "100%": 1.00, "Fair price": np.inf}
+PROFIT, SAFEST, SCORE = "Most profit", "Safest in bad years", "Client score"
+METHODS = {
+    PROFIT: "Finds the price for each car that earns the most (non-linear programming).",
+    SAFEST: "Finds the plan that does best in the worst 1 in 20 years, and may let some "
+    "loss-making clients go (tail risk management).",
+    SCORE: "Does not renew the clients with the lowest scores. It ignores the two price "
+    "limits. See the Client scores page.",
+}
 BIG_GAP = 0.2  # warn if this much of the expected gain is gone in the 1,000 years
 GOOD = {"No": 0.0, "Up to 5%": 0.05, "Up to 10%": 0.10}
 
@@ -164,6 +185,56 @@ def possible_plans(goal: tuple, market: tuple, worse: tuple, assume: tuple):
     )
 
 
+@st.cache_data(ttl=3600)
+def client_tables():
+    return load_owners(), load_holdings(), load_lines()
+
+
+def make_best_plan(
+    rows: pd.DataFrame, method: str, goal: Goal, market: Market, assume: Assumptions
+) -> Plan:
+    if method == SAFEST:
+        return safest_prices(rows, goal, models, market, assume)
+    if method == SCORE:
+        return remove_lowest_scores(rows, *client_tables(), goal.keep, assume)
+    return best_prices(rows, goal, market, assume)
+
+
+@st.cache_data(ttl=3600, max_entries=30, show_spinner="Finding the best plan...")
+def best_plan_for(method: str, goal: tuple, market: tuple, assume: tuple):
+    rows = set_prices(priced, Assumptions(*assume))
+    plan = make_best_plan(
+        rows, method, Goal(*goal), Market(*market), Assumptions(*assume)
+    )
+    return plan.change, plan.removed
+
+
+@st.cache_data(ttl=3600, max_entries=30, show_spinner="Comparing the methods...")
+def compare_methods(goal: tuple, market: tuple, assume: tuple) -> pd.DataFrame:
+    """Every method with the same goal, judged on the same 1,000 imagined years."""
+    truth, costs = Market(*market), Assumptions(*assume)
+    rows = set_prices(priced, costs)
+    found = {
+        "No change": Plan(np.zeros(len(rows)), np.zeros(len(rows), bool)),
+        **{m: Plan(*best_plan_for(m, goal, market, assume)) for m in METHODS},
+    }
+    luck = simulate(rows, found, models, truth, costs, years=1000, doubt=Doubt())
+    table = []
+    for name, each in found.items():
+        expected = outcome(rows, each, truth, costs)
+        table.append(
+            {
+                "method": name,
+                "expected": expected["profit"] / MILLION,
+                "average": luck[name].mean() / MILLION,
+                "bad": bad_year_average(luck[name].to_numpy()) / MILLION,
+                "chance": 100 * (luck[name] > 0).mean(),
+                "kept": 100 * expected["customers_kept"],
+            }
+        )
+    return pd.DataFrame(table)
+
+
 def million(x: float) -> str:
     """TT$20.3 million, ready for markdown."""
     return f"TT\\${abs(x) / MILLION:,.1f} million"
@@ -230,6 +301,15 @@ with st.sidebar:
 with st.form("goal") if not manual else st.container(border=True):
     if not manual:
         st.subheader("What do you want?")
+        method = st.segmented_control(
+            "How should the computer choose?",
+            list(METHODS),
+            default=PROFIT,
+            required=True,
+            key="method",
+            persist_state="page",
+            help="\n\n".join(f"**{name}:** {text}" for name, text in METHODS.items()),
+        )
         left, right = st.columns(2, gap="large")
         with left:
             keep = st.slider(
@@ -792,10 +872,14 @@ else:
     car_names = cluster_names(cars, ["Region"])
 
     def planner(rows: pd.DataFrame) -> Plan:
-        return best_prices(rows, goal, market, assume)
+        return make_best_plan(rows, method, goal, market, assume)
 
 
-plan = planner(cars)
+plan = (
+    planner(cars)
+    if manual
+    else Plan(*best_plan_for(method, astuple(goal), astuple(market), astuple(assume)))
+)
 plans = standard_plans(cars)
 result_of = partial(outcome, cars, market=market, assume=assume)
 today, result = result_of(plans["Do nothing"]), result_of(plan)
@@ -810,14 +894,21 @@ touched = raised.any() or plan.removed.any() or grows
 with headline:
     if not manual:
         size = cars["exposure"].to_numpy()
-        more = 100 * size[raised].sum() / size.sum()
+        steps = [
+            f"{words} about **{100 * size[who].sum() / size.sum():.0f} in every 100** cars"
+            for words, who in (
+                ("raise the price for", raised),
+                ("stop insuring", plan.removed),
+            )
+            if who.any()
+        ]
         st.subheader("The best plan for your goal")
+        st.caption(f"{method}: {METHODS[method]}")
         st.markdown(
-            f"Raise the price for about **{more:.0f} in every 100** cars, and leave the rest "
-            "alone."
-            if raised.any()
-            else "No price increase meets your limits and adds profit, so all prices stay as "
-            "they are. Try keeping fewer customers."
+            f"{' and '.join(steps).capitalize()}, and leave the rest alone."
+            if steps
+            else "Nothing meets your limits and helps, so all prices stay as they are. Try "
+            "keeping fewer customers."
         )
     st.markdown("**Yearly profit (TT\\$ million)**")
     boxes = st.columns(5)
@@ -895,9 +986,9 @@ if not manual and plan_tab.open:
             groups.assign(
                 change=100 * groups["change"],
                 stay=100 * groups["stay"],
-                reason=np.where(
-                    groups["raised"],
-                    groups["who"].astype(str).map(why_text),
+                reason=np.select(
+                    [groups["removed"], groups["raised"]],
+                    ["Not renewed", groups["who"].astype(str).map(why_text)],
                     "Left alone",
                 ),
             )[
@@ -946,37 +1037,46 @@ if not manual and plan_tab.open:
             alt=f"Average increase by {split.lower()}, highest for {increases.index[0]}",
         )
 
-        st.subheader("What does keeping more customers cost?")
-        worse = replace(market, accept_10=max(accept - Doubt().accept, 0))
-        curve = possible_plans(
-            astuple(goal), astuple(market), astuple(worse), astuple(assume)
-        )
-        kept = curve.set_index((100 * curve["keep"]).round().astype(int))
-        st.echarts_chart(
-            trade_off_curve(curve, keep),
-            height=360,
-            key="trade_off",
-            alt=f"Best expected profit for each share of customers kept. Keeping {keep} in 100 "
-            f"makes {kept.loc[keep, 'profit'] / MILLION:.1f} million",
-        )
-        if keep < 100:
-            cost = kept.loc[keep, "profit"] - kept.loc[keep + 1, "profit"]
-            st.markdown(
-                f"Keeping {keep + 1} customers in every 100 instead of {keep} would "
-                + (
-                    f"cost about **{million(cost)}** of profit a year."
-                    if cost >= 0.05 * MILLION
-                    else "cost almost nothing."
-                )
-            )
-        unlucky = kept.loc[keep]
+        st.subheader("How do the methods compare?")
+        methods_box = st.empty()
         st.caption(
-            "Every point is the best plan for that limit. The dashed line is the same plan if "
-            f"{100 * Doubt().accept:.0f} more customers in every 100 leave after a 10% increase. "
-            f"Your plan would then keep {100 * unlucky['kept_if_worse']:.0f} in 100 customers and "
-            f"make {'a profit' if unlucky['profit_if_worse'] >= 0 else 'a loss'} of "
-            f"{million(unlucky['profit_if_worse'])}."
+            "Same goal, same 1,000 imagined years. The bad-year average is the average of the "
+            "worst 50 of them, also called the expected shortfall (CVaR). The estimates of "
+            "how wrong we could be are assumptions: see step 4."
         )
+
+        if method == PROFIT:
+            st.subheader("What does keeping more customers cost?")
+            worse = replace(market, accept_10=max(accept - Doubt().accept, 0))
+            curve = possible_plans(
+                astuple(goal), astuple(market), astuple(worse), astuple(assume)
+            )
+            kept = curve.set_index((100 * curve["keep"]).round().astype(int))
+            st.echarts_chart(
+                trade_off_curve(curve, keep),
+                height=360,
+                key="trade_off",
+                alt=f"Best expected profit for each share of customers kept. Keeping {keep} in 100 "
+                f"makes {kept.loc[keep, 'profit'] / MILLION:.1f} million",
+            )
+            if keep < 100:
+                cost = kept.loc[keep, "profit"] - kept.loc[keep + 1, "profit"]
+                st.markdown(
+                    f"Keeping {keep + 1} customers in every 100 instead of {keep} would "
+                    + (
+                        f"cost about **{million(cost)}** of profit a year."
+                        if cost >= 0.05 * MILLION
+                        else "cost almost nothing."
+                    )
+                )
+            unlucky = kept.loc[keep]
+            st.caption(
+                "Every point is the best plan for that limit. The dashed line is the same plan if "
+                f"{100 * Doubt().accept:.0f} more customers in every 100 leave after a 10% increase. "
+                f"Your plan would then keep {100 * unlucky['kept_if_worse']:.0f} in 100 customers and "
+                f"make {'a profit' if unlucky['profit_if_worse'] >= 0 else 'a loss'} of "
+                f"{million(unlucky['profit_if_worse'])}."
+            )
 
 # --- See the impact ---
 if money.open:
@@ -1486,7 +1586,7 @@ if touched and not protected and hoped > 0 and likely < (1 - BIG_GAP) * hoped:
         title="Not protected",
         icon=":material/warning:",
     )
-if not manual and goal.good and touched:
+if not manual and method == PROFIT and goal.good and touched:
     safe = best_prices(cars, replace(goal, good=0.0), market, assume)
     safe_years = imagined_years(
         safe.change, safe.removed, safe.new_share, astuple(market), astuple(assume)
@@ -1499,4 +1599,22 @@ if not manual and goal.good and touched:
         "the 1,000 years**.",
         title="Is the extra risk worth it?",
         icon=":material/balance:",
+    )
+if not manual and plan_tab.open:
+    methods = compare_methods(astuple(goal), astuple(market), astuple(assume))
+    number = st.column_config.NumberColumn
+    methods_box.dataframe(
+        methods.assign(
+            method=[f"{m} (yours)" if m == method else m for m in methods["method"]]
+        ),
+        hide_index=True,
+        column_config={
+            "method": "Method",
+            "expected": number("Expected profit (TT$ m)", format="%.1f"),
+            "average": number("1,000-year average (TT$ m)", format="%.1f"),
+            "bad": number("Bad-year average (TT$ m)", format="%.1f"),
+            "chance": number("Chance of a profit (%)", format="%.0f"),
+            "kept": number("Customers kept (%)", format="%.1f"),
+        },
+        alt="Each method's profit, its average in good and bad years, and customers kept",
     )

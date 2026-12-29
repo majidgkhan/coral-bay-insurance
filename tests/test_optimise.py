@@ -1,5 +1,7 @@
 """The optimiser: is its answer really the best one, and does it obey the limits?"""
 
+from types import SimpleNamespace
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -7,13 +9,15 @@ import pytest
 from coral_bay.risk.optimise import (
     SMALLEST,
     Goal,
+    bad_year_average,
     best_prices,
     highest_increase,
+    safest_prices,
     trade_off,
     who_pays_more,
 )
 from coral_bay.risk.portfolio import Assumptions, set_prices
-from coral_bay.risk.scenarios import Market, Plan, outcome
+from coral_bay.risk.scenarios import Doubt, Market, Plan, outcome, simulate
 
 ASSUME = Assumptions(0.25, 0.05)
 FREE = Goal(keep=0.0, good=0.10)
@@ -129,3 +133,52 @@ def test_groups_cover_every_car_and_say_who_pays_more():
 
 def test_an_empty_book_has_an_empty_plan():
     assert len(best_prices(book().head(0), Goal(), Market(), ASSUME).change) == 0
+
+
+def test_bad_year_average_by_hand():
+    assert bad_year_average(np.arange(100.0)) == pytest.approx(2)  # 0, 1, 2, 3 and 4
+
+
+class Rate:
+    """A stand-in for the models: every car has the same chance of a claim."""
+
+    scale = 1.0
+
+    def __init__(self, value):
+        self.value = value
+
+    def predict(self, cars, offset=None):
+        return pd.Series(np.broadcast_to(self.value, len(cars)), cars.index)
+
+
+def models_for(cars):
+    return SimpleNamespace(
+        frequency=Rate(0.2), severity=Rate(cars["expected"] / 0.2), share=1.0
+    )
+
+
+@pytest.mark.parametrize("keep", [0.90, 0.97])
+def test_the_safest_plan_has_better_bad_years_and_obeys_the_limits(keep):
+    cars, market, goal = book(), Market(0.9), Goal(keep, good=0.10)
+    models = models_for(cars)
+    safe = safest_prices(cars, goal, models, market, ASSUME, years=300)
+    kept = outcome(cars, safe, market, ASSUME)["customers_kept"]
+    assert kept >= keep - 1e-9
+    assert (safe.change <= highest_increase(cars, goal) + 1e-9).all()
+    good = (cars["expected_profit"] >= 0).to_numpy()
+    assert not safe.removed[good].any()
+    nothing = Plan(np.zeros(len(cars)), np.zeros(len(cars), bool))
+    plans = {"nothing": nothing, "safe": safe}
+    # judged on years it has not seen
+    years = simulate(cars, plans, models, market, ASSUME, years=600, doubt=Doubt())
+    assert bad_year_average(years["safe"].to_numpy()) > bad_year_average(
+        years["nothing"].to_numpy()
+    )
+
+
+def test_the_safest_plan_can_be_to_do_nothing():
+    cars = book()
+    cars = cars[cars["expected_profit"] > 0]
+    plan = safest_prices(cars, Goal(), models_for(cars), Market(), ASSUME, years=50)
+    assert not plan.change.any()
+    assert not plan.removed.any()

@@ -82,6 +82,28 @@ Map: © OpenStreetMap contributors, through geoBoundaries ([source and licence](
 
 There is also a [one-page summary for managers](docs/manager_summary.md).
 
+### Three ways to choose
+
+| Method (keeping 95% of customers) | Expected profit | 1,000-year average | Average of the worst 50 years |
+| --- | --- | --- | --- |
+| **Most profit:** non-linear programming, one price for each car | +TT$21.4m | +TT$19.7m | −TT$13.8m |
+| **Safest in bad years:** tail risk (CVaR), solved as a linear program | +TT$19.7m | +TT$20.1m | −TT$6.3m |
+| **Client score:** do not renew the lowest scores | +TT$19.4m | +TT$19.8m | −TT$6.5m |
+
+The two safer methods let the worst risks go, where the first offers them a fair price. That is a
+business and legal choice, not only a sum.
+
+## Client scores
+
+One row for each of 18,175 motor clients: claims each year, predicted claims next year, demographics,
+lifetime value, cross-sell potential, a score from 0 to 100 and a suggestion.
+
+- **It works on a year it had not seen.** Scored at the end of 2025, the worst fifth of clients cost
+  TT$128 for every TT$100 of price in 2026, and the best two fifths TT$61.
+- **A client's own past loss ratio does not predict the next year in this data**, so it counts for
+  nothing unless you change the setting.
+- Profitable clients are never suggested for removal, however low their score.
+
 ## Plan a trial
 
 Nobody knows how many good customers would leave if prices went up, because prices have never been
@@ -142,7 +164,7 @@ The policies in `docs/policies` are made up.
 | `src/coral_bay/warehouse` | Builds a DuckDB warehouse (bronze, silver, gold) and runs quality checks |
 | `src/coral_bay/risk` | Claim frequency, LightGBM, severity and pure premium models; repricing scenarios and simulation; model health check |
 | `src/coral_bay/ai` | Turns a plain-English question into SQL, with guardrails; answers questions about policies |
-| `streamlit_app.py`, `pages` | The app: executive overview, Ask the data, Model results, Price calculator, Portfolio optimiser, Policy assistant, Model health, Plan a trial |
+| `streamlit_app.py`, `pages` | The app: executive overview, Ask the data, Model results, Price calculator, Portfolio optimiser, Policy assistant, Model health, Plan a trial, Client scores |
 | `docs/data_model.md` | The tables and how they connect |
 
 **Ask the data** lets an AI write SQL, so every query is checked first. It must be a single

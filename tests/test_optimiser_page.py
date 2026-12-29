@@ -290,3 +290,16 @@ def test_the_average_matches_the_risk_step(best):
     open_tab(best, "4. Test the risk")
     table = next(d.value for d in best.dataframe if "chance" in d.value)
     assert table["average"].iloc[0] == pytest.approx(shown, abs=0.051)
+
+
+@pytest.mark.parametrize("method", ["Safest in bad years", "Client score"])
+def test_other_methods_work_in_every_step(best, method):
+    ask(best, keep=80, method=method)
+    assert number(best.metric[4]) >= 80 - 0.05
+    assert number(best.metric[1]) > number(best.metric[0])
+    table = next(d.value for d in best.dataframe if "bad" in d.value)
+    assert f"{method} (yours)" in set(table["method"])
+    for tab in ("3. See the impact", "4. Test the risk", "5. Take action"):
+        open_tab(best, tab)
+    actions = set(best.dataframe[-1].value["action"])
+    assert "Do not renew" in actions

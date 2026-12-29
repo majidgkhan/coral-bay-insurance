@@ -15,8 +15,9 @@ import pandas as pd
 from scipy.stats import norm
 
 from coral_bay.app.queries import run
-from coral_bay.risk.frequency import TEST_YEAR, add_bands, add_risk_group, predict
-from coral_bay.risk.portfolio import Assumptions, add_prices
+from coral_bay.risk.frequency import predict
+from coral_bay.risk.portfolio import Assumptions
+from coral_bay.risk.scenarios import next_year
 from coral_bay.risk.severity import Models, fit_models, load_claims, load_vehicles
 
 RISES = (0.0, 0.05, 0.10)
@@ -69,13 +70,7 @@ def eligible(vehicles: pd.DataFrame, models: Models, assume: Assumptions):
     One row per policy. Anyone with a car in the risk group is left out: their price has
     to change anyway.
     """
-    now = vehicles[(vehicles["year"] == TEST_YEAR) & (vehicles["status"] == "active")]
-    nxt = now.assign(
-        driver_age=now["driver_age"] + 1,
-        premium=now["premium"] / now["exposure"],
-        exposure=1.0,
-    )
-    cars = add_prices(add_risk_group(add_bands(nxt)), models, assume)
+    cars = next_year(vehicles, models, assume)
     cars["expected_claims"] = predict(models.frequency, cars) * models.share
     out = cars.groupby("policy_id", as_index=False).agg(
         region=("region", "first"),
