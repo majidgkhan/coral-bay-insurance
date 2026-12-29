@@ -155,7 +155,11 @@ def test_action_list_shows_other_policies(tiny_warehouse, app, monkeypatch):  # 
 def ask(page, **wants):
     """Set the goal and press the button."""
     for key, value in wants.items():
-        kind = {"keep": page.slider, "largest": page.select_slider}
+        kind = {
+            "keep": page.slider,
+            "largest": page.select_slider,
+            "method": page.selectbox,
+        }
         kind.get(key, page.segmented_control)(key=key).set_value(value)
     find = next(b for b in page.button if b.label == "Find the best plan")
     find.click().run(timeout=60)
@@ -292,14 +296,48 @@ def test_the_average_matches_the_risk_step(best):
     assert table["average"].iloc[0] == pytest.approx(shown, abs=0.051)
 
 
-@pytest.mark.parametrize("method", ["Safest in bad years", "Client score"])
-def test_other_methods_work_in_every_step(best, method):
-    ask(best, keep=80, method=method)
+def pick(page, start):
+    """Choose the method whose name starts like this."""
+    box = page.selectbox(key="method")
+    box.set_value(next(o for o in box.options if o.startswith(start)))
+    page.run(timeout=60)
+    assert not page.exception
+
+
+@pytest.mark.parametrize(
+    "method", ["Safest", "Balance", "A good chance", "Ready", "Client score"]
+)
+def test_methods_that_let_clients_go_work_in_every_step(best, method):
+    pick(best, method)
+    ask(best, keep=80)
     assert number(best.metric[4]) >= 80 - 0.05
     assert number(best.metric[1]) > number(best.metric[0])
-    table = next(d.value for d in best.dataframe if "bad" in d.value)
-    assert f"{method} (yours)" in set(table["method"])
     for tab in ("3. See the impact", "4. Test the risk", "5. Take action"):
         open_tab(best, tab)
-    actions = set(best.dataframe[-1].value["action"])
-    assert "Do not renew" in actions
+    assert "Do not renew" in set(best.dataframe[-1].value["action"])
+
+
+def test_lifetime_value_only_changes_prices(best):
+    pick(best, "Most lifetime")
+    open_tab(best, "5. Take action")
+    assert "Do not renew" not in set(best.dataframe[-1].value["action"])
+
+
+def test_every_method_is_compared_on_the_same_years(best):
+    pick(best, "Balance")
+    best.slider(key="safety").set_value(100).run(timeout=60)
+    open_tab(best, "6. Compare methods")
+    table = next(d.value for d in best.dataframe if "bad" in d.value)
+    assert len(table) == 1 + len(best.selectbox(key="method").options)
+    yours = table[table["method"].str.contains("yours")]
+    assert yours["average"].item() == pytest.approx(number(best.metric[2]), abs=0.051)
+    # all the weight on safety is the tail risk method
+    safest = table[table["method"].str.startswith("Safest")]
+    assert yours["bad"].item() == pytest.approx(safest["bad"].item())
+
+
+def test_it_says_so_when_no_plan_is_safe_enough(best):
+    pick(best, "A good chance")
+    ask(best, keep=100)
+    best.slider(key="chance").set_value(99).run(timeout=60)
+    assert "No plan is that safe" in titles(best)

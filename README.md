@@ -82,16 +82,24 @@ Map: © OpenStreetMap contributors, through geoBoundaries ([source and licence](
 
 There is also a [one-page summary for managers](docs/manager_summary.md).
 
-### Three ways to choose
+### Seven optimisation methods
 
-| Method (keeping 95% of customers) | Expected profit | 1,000-year average | Average of the worst 50 years |
+All with the same goal (keep 95% of customers), judged on the same 1,000 simulated years, in TT$ million:
+
+| Method | Expected profit | 1,000-year average | Average of the worst 50 years |
 | --- | --- | --- | --- |
-| **Most profit:** non-linear programming, one price for each car | +TT$21.4m | +TT$19.7m | −TT$13.8m |
-| **Safest in bad years:** tail risk (CVaR), solved as a linear program | +TT$19.7m | +TT$20.1m | −TT$6.3m |
-| **Client score:** do not renew the lowest scores | +TT$19.4m | +TT$19.8m | −TT$6.5m |
+| No change | −5.6 | −5.2 | −44.9 |
+| **Most profit:** non-linear programming | 21.4 | 19.7 | −13.8 |
+| **Safest in bad years:** tail risk management (CVaR) | 19.7 | 20.1 | −6.3 |
+| **Balance:** a point on the efficient frontier (50 of 100) | 19.7 | 20.1 | −6.3 |
+| **Chance limit:** at least a 90% chance of a profit | 20.2 | 19.6 | −6.9 |
+| **Robust:** the best worst case over 24 ways to be wrong | 19.6 | 20.0 | −6.4 |
+| **Lifetime value:** counts the client's other policies | 21.3 | 19.6 | −13.8 |
+| **Client score:** do not renew the lowest scores | 19.4 | 19.8 | −6.5 |
 
-The two safer methods let the worst risks go, where the first offers them a fair price. That is a
-business and legal choice, not only a sum.
+There are really two answers here. Two methods only raise prices, and five let some of the worst risks
+go, which halves the loss in bad years. One small group causes most of the loss, so the methods within
+each kind agree. Letting clients go is a business and legal choice, not only a sum.
 
 ## Client scores
 

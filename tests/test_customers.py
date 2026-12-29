@@ -17,6 +17,7 @@ from coral_bay.risk.customers import (
     choose,
     did_it_work,
     history,
+    other_value,
     remove_lowest_scores,
     score_clients,
 )
@@ -166,6 +167,14 @@ def test_lowest_scores_are_removed_while_enough_customers_remain(keep, gone):
     plan = remove_lowest_scores(rows, owners, HOLDINGS, LINES, keep, ASSUME)
     assert list(plan.removed) == gone
     assert not plan.change.any()
+
+
+def test_other_value_is_shared_over_a_clients_cars():
+    rows = pd.concat([cars(), cars().iloc[:1].assign(policy_id="P4")])
+    owners = rows[["policy_id", "customer_id"]]
+    out = other_value(rows.drop(columns="customer_id"), owners, HOLDINGS, LINES, ASSUME)
+    # "good" earns 200 on a home policy, over two cars
+    assert out[0] == out[3] == pytest.approx(100)
 
 
 # --- The page ---

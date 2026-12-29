@@ -8,11 +8,13 @@ import pytest
 
 from coral_bay.app.optimiser_charts import (
     MAP_FILE,
+    frontier_curve,
     money_flow,
     question_tree,
     region_map,
     region_results,
     shade,
+    tail_bars,
     year_bars,
 )
 from coral_bay.risk.portfolio import Assumptions
@@ -121,3 +123,26 @@ def test_every_year_is_in_a_bar_and_the_axis_does_not_move():
     assert list(few["dataset"]["source"]["profit"]) == list(
         full["dataset"]["source"]["profit"]
     )
+
+
+def test_the_tail_is_the_worst_one_in_twenty_years():
+    years = pd.DataFrame({"a": np.arange(1000.0) / 10, "b": np.zeros(1000)})
+    chart = tail_bars(years, "a")
+    data = chart["dataset"]["source"]
+    assert data["worst"].sum() == 50
+    assert data["others"].sum() == 950
+    assert data.loc[data["worst"] > 0, "profit"].tolist() == ["0"]
+    assert chart["xAxis"] == tail_bars(years, "b")["xAxis"]
+
+
+def test_the_frontier_marks_your_choice():
+    line = pd.DataFrame(
+        {
+            "safety": [0, 50, 100],
+            "bad": [-9.0, -7.0, -6.0],
+            "average": [20.0, 19.0, 17.0],
+        }
+    )
+    marks = frontier_curve(line, 50)["series"][0]["markPoint"]["data"]
+    assert marks[0]["coord"] == [-7.0, 19.0]
+    assert len(frontier_curve(line, None)["series"][0]["markPoint"]["data"]) == 2

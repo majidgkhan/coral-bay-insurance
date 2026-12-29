@@ -10,6 +10,7 @@ import numpy as np
 import pandas as pd
 import pydeck as pdk
 
+from coral_bay.risk.optimise import WORST
 from coral_bay.risk.portfolio import Assumptions
 
 MAP_FILE = Path("docs/maps/trinidad_regions.geojson")
@@ -359,5 +360,112 @@ def trade_off_curve(curve: pd.DataFrame, keep: int) -> dict:
                 "itemStyle": {"color": NEUTRAL},
                 "lineStyle": {"type": "dashed"},
             },
+        ],
+    }
+
+
+def tail_bars(years: pd.DataFrame, name: str, width: int = 5) -> dict:
+    """How often each profit came up, with the worst 1 in 20 years in another colour.
+
+    The axes are set by every column, so two of these charts can be compared.
+    """
+    low = width * np.floor(years.min().min() / width)
+    high = width * np.ceil(years.max().max() / width)
+    edges = np.arange(low, high + width, width)
+    most = max(np.histogram(years[c], edges)[0].max() for c in years)
+    profits = np.sort(years[name].to_numpy())
+    worst = max(round(WORST * len(profits)), 1)
+    data = pd.DataFrame(
+        {
+            "profit": [f"{x:.0f}" for x in edges[:-1]],
+            "worst": np.histogram(profits[:worst], edges)[0],
+            "others": np.histogram(profits[worst:], edges)[0],
+        }
+    )
+    return {
+        "legend": {"top": 0},
+        "grid": {"left": 8, "right": 16, "top": 48, "bottom": 28},
+        "tooltip": {"trigger": "axis"},
+        "dataset": {"source": data},
+        "xAxis": {
+            "type": "category",
+            "name": "Profit in the year (TT$ m)",
+            "nameLocation": "middle",
+            "nameGap": 28,
+        },
+        "yAxis": {
+            "type": "value",
+            "name": "Years",
+            "max": int(np.ceil(most / 20) * 20),
+        },
+        "series": [
+            {
+                "type": "bar",
+                "stack": "years",
+                "name": label,
+                "encode": {"x": "profit", "y": column},
+                "itemStyle": {"color": colour, "borderRadius": 0},
+            }
+            for label, column, colour in (
+                (f"Worst {worst} years", "worst", LOSS),
+                ("Other years", "others", NEUTRAL),
+            )
+        ],
+    }
+
+
+def frontier_curve(line: pd.DataFrame, safety: int | None) -> dict:
+    """The average year against the worst years, for each level of safety."""
+    data = line.assign(bad=line["bad"].round(2), average=line["average"].round(2))
+    first, last = data.iloc[0], data.iloc[-1]
+
+    def room(column: str) -> dict:
+        """Space around the line, so that no label sits on an axis."""
+        low, high = data[column].min(), data[column].max()
+        space = max(0.15 * (high - low), 0.1)
+        return {
+            "min": float(np.floor(10 * (low - space)) / 10),
+            "max": float(np.ceil(10 * (high + space)) / 10),
+        }
+
+    marks = [(first, "Boldest", "top"), (last, "Safest", "right")]
+    if safety is not None:
+        nearest = data.loc[(data["safety"] - safety).abs().idxmin()]
+        marks = [(nearest, "Yours", "bottom"), *marks]
+    return {
+        "tooltip": {"trigger": "item"},
+        "grid": {"left": 8, "right": 72, "top": 48, "bottom": 32},
+        "dataset": {"source": data},
+        "xAxis": {
+            "type": "value",
+            **room("bad"),
+            "name": "Average of the worst 1 in 20 years (TT$ m). Further right is safer",
+            "nameLocation": "middle",
+            "nameGap": 28,
+        },
+        "yAxis": {"type": "value", **room("average"), "name": "Average year (TT$ m)"},
+        "series": [
+            {
+                "type": "line",
+                "name": "Best plans",
+                "encode": {"x": "bad", "y": "average", "tooltip": ["bad", "average"]},
+                "symbolSize": 9,
+                "itemStyle": {"color": GAIN},
+                "markPoint": {
+                    "symbol": "circle",
+                    "symbolSize": 14,
+                    "data": [
+                        {
+                            "coord": [float(point["bad"]), float(point["average"])],
+                            "label": {
+                                "show": True,
+                                "position": where,
+                                "formatter": label,
+                            },
+                        }
+                        for point, label, where in marks
+                    ],
+                },
+            }
         ],
     }

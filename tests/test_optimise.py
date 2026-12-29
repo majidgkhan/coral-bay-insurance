@@ -10,8 +10,13 @@ from coral_bay.risk.optimise import (
     SMALLEST,
     Goal,
     bad_year_average,
+    balanced_mix,
     best_prices,
+    chance_mix,
     highest_increase,
+    list_choices,
+    mix_to_plan,
+    robust_mix,
     safest_prices,
     trade_off,
     who_pays_more,
@@ -182,3 +187,60 @@ def test_the_safest_plan_can_be_to_do_nothing():
     plan = safest_prices(cars, Goal(), models_for(cars), Market(), ASSUME, years=50)
     assert not plan.change.any()
     assert not plan.removed.any()
+
+
+@pytest.fixture(scope="module")
+def planned():
+    cars, goal = book(), Goal(0.90, good=0.10)
+    choices = list_choices(cars, goal, models_for(cars), Market(0.9), ASSUME, years=300)
+    return cars, goal, choices
+
+
+def test_more_safety_means_a_lower_average_and_better_bad_years(planned):
+    """Along the frontier the average year falls and the worst years improve."""
+    _, goal, choices = planned
+    years = [
+        choices.profit @ balanced_mix(choices, goal.keep, s) for s in (0, 0.3, 0.6, 1)
+    ]
+    average = [y.mean() for y in years]
+    bad = [bad_year_average(y) for y in years]
+    assert all(np.diff(average) <= 1e-6)
+    assert all(np.diff(bad) >= -1e-6)
+
+
+def test_robust_has_the_best_worst_case(planned):
+    _, goal, choices = planned
+    robust = (choices.worst_cases @ robust_mix(choices, goal.keep)).min()
+    for safety in (0, 0.5, 1):
+        mix = balanced_mix(choices, goal.keep, safety)
+        assert robust >= (choices.worst_cases @ mix).min() - 1e-6
+
+
+def test_the_chance_limit_is_met_or_admitted(planned):
+    _, goal, choices = planned
+    mix, possible = chance_mix(choices, goal.keep, 0.0)
+    boldest = balanced_mix(choices, goal.keep, 0.0)
+    assert possible
+    assert (choices.profit @ mix).mean() == pytest.approx(
+        (choices.profit @ boldest).mean()
+    )
+    assert not chance_mix(choices, goal.keep, 1.01)[1]
+
+
+def test_every_mix_becomes_a_plan_that_obeys_the_limits(planned):
+    cars, goal, choices = planned
+    good = (cars["expected_profit"] >= 0).to_numpy()
+    for mix in (balanced_mix(choices, 0.9, 0), robust_mix(choices, 0.9)):
+        plan = mix_to_plan(cars, choices, mix, goal, Market(0.9))
+        assert outcome(cars, plan, Market(0.9), ASSUME)["customers_kept"] >= 0.9 - 1e-9
+        assert (plan.change <= highest_increase(cars, goal) + 1e-9).all()
+        assert not plan.removed[good].any()
+
+
+def test_customers_worth_more_elsewhere_get_smaller_increases():
+    cars, goal = book(), Goal(0.0, good=0.10)
+    plain = best_prices(cars, goal, Market(0.9), ASSUME)
+    valued = best_prices(cars, goal, Market(0.9), ASSUME, other=1e6)
+    assert plain.change.any()
+    assert (valued.change <= plain.change + 1e-9).all()
+    assert valued.change.sum() < plain.change.sum()

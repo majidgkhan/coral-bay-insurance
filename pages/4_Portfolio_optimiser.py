@@ -13,28 +13,36 @@ import streamlit as st
 
 from coral_bay.app import queries
 from coral_bay.app.optimiser_charts import (
+    frontier_curve,
     increase_bars,
     money_flow,
     price_bars,
     question_tree,
     region_map,
     region_results,
+    tail_bars,
     trade_off_curve,
     year_bars,
 )
 from coral_bay.risk import statement
 from coral_bay.risk.customers import (
+    Settings,
     load_holdings,
     load_lines,
     load_owners,
+    other_value,
     remove_lowest_scores,
 )
 from coral_bay.risk.frequency import RISK_AGE, RISK_REGIONS, RISK_VALUE, TEST_YEAR
 from coral_bay.risk.optimise import (
     Goal,
     bad_year_average,
+    balanced_mix,
     best_prices,
-    safest_prices,
+    chance_mix,
+    list_choices,
+    mix_to_plan,
+    robust_mix,
     trade_off,
     who_pays_more,
 )
@@ -77,17 +85,31 @@ TABS = [
     "3. See the impact",
     "4. Test the risk",
     "5. Take action",
+    "6. Compare methods",
 ]
 REACTIONS = {"5 in 100": 0.95, "10 in 100": 0.90, "20 in 100": 0.80, "30 in 100": 0.70}
 LARGEST = {"10%": 0.10, "25%": 0.25, "50%": 0.50, "100%": 1.00, "Fair price": np.inf}
-PROFIT, SAFEST, SCORE = "Most profit", "Safest in bad years", "Client score"
+PROFIT = "Most profit (non-linear programming)"
+SAFEST = "Safest in bad years (tail risk management, CVaR)"
+BALANCE = "Balance profit and safety (efficient frontier)"
+CHANCE = "A good chance of a profit (chance limit)"
+ROBUST = "Ready for wrong guesses (robust optimisation)"
+LIFETIME = "Most lifetime value (several years, all policies)"
+SCORE = "Client score (remove the lowest scores)"
 METHODS = {
-    PROFIT: "Finds the price for each car that earns the most (non-linear programming).",
-    SAFEST: "Finds the plan that does best in the worst 1 in 20 years, and may let some "
-    "loss-making clients go (tail risk management).",
+    PROFIT: "Finds the price for each car that earns the most next year.",
+    SAFEST: "Makes the average of the worst 1 in 20 years as good as possible.",
+    BALANCE: "You choose how much safety matters. 0 looks only at the average year, and 100 "
+    "only at the worst years.",
+    CHANCE: "Finds the best average among plans that are likely enough to make a profit.",
+    ROBUST: "Tries 24 ways our guesses could be wrong, and makes the worst one as good as "
+    "possible.",
+    LIFETIME: "Counts the profit on a client's other policies, and what we may still sell "
+    "them. All of it is lost if they leave.",
     SCORE: "Does not renew the clients with the lowest scores. It ignores the two price "
     "limits. See the Client scores page.",
 }
+MAY_LET_GO = (SAFEST, BALANCE, CHANCE, ROBUST)
 BIG_GAP = 0.2  # warn if this much of the expected gain is gone in the 1,000 years
 GOOD = {"No": 0.0, "Up to 5%": 0.05, "Up to 10%": 0.10}
 
@@ -190,38 +212,81 @@ def client_tables():
     return load_owners(), load_holdings(), load_lines()
 
 
+@st.cache_data(ttl=3600, max_entries=8, show_spinner="Imagining 600 years...")
+def imagined_choices(rows: pd.DataFrame, goal: tuple, market: tuple, assume: tuple):
+    """What each choice for each group would earn. Slow, so four methods share it."""
+    return list_choices(
+        rows, Goal(*goal), models, Market(*market), Assumptions(*assume)
+    )
+
+
 def make_best_plan(
-    rows: pd.DataFrame, method: str, goal: Goal, market: Market, assume: Assumptions
+    rows: pd.DataFrame,
+    method: str,
+    goal: Goal,
+    market: Market,
+    assume: Assumptions,
+    safety: int,
+    chance: int,
 ) -> Plan:
-    if method == SAFEST:
-        return safest_prices(rows, goal, models, market, assume)
+    if method == PROFIT:
+        return best_prices(rows, goal, market, assume)
+    if method == LIFETIME:
+        other = other_value(rows, *client_tables(), assume)
+        return best_prices(rows, goal, market, assume, other)
     if method == SCORE:
         return remove_lowest_scores(rows, *client_tables(), goal.keep, assume)
-    return best_prices(rows, goal, market, assume)
+    # The limit on customers does not change what a choice earns, so leave it out
+    choices = imagined_choices(
+        rows, astuple(replace(goal, keep=0.0)), astuple(market), astuple(assume)
+    )
+    if method == ROBUST:
+        mix = robust_mix(choices, goal.keep)
+    elif method == CHANCE:
+        mix, _ = chance_mix(choices, goal.keep, chance / 100)
+    else:
+        mix = balanced_mix(
+            choices, goal.keep, 1.0 if method == SAFEST else safety / 100
+        )
+    return mix_to_plan(rows, choices, mix, goal, market)
 
 
-@st.cache_data(ttl=3600, max_entries=30, show_spinner="Finding the best plan...")
-def best_plan_for(method: str, goal: tuple, market: tuple, assume: tuple):
-    rows = set_prices(priced, Assumptions(*assume))
+@st.cache_data(ttl=3600, max_entries=60, show_spinner="Finding the best plan...")
+def best_plan_for(
+    method: str, goal: tuple, market: tuple, assume: tuple, safety: int, chance: int
+):
     plan = make_best_plan(
-        rows, method, Goal(*goal), Market(*market), Assumptions(*assume)
+        set_prices(priced, Assumptions(*assume)),
+        method,
+        Goal(*goal),
+        Market(*market),
+        Assumptions(*assume),
+        safety,
+        chance,
     )
     return plan.change, plan.removed
 
 
 @st.cache_data(ttl=3600, max_entries=30, show_spinner="Comparing the methods...")
-def compare_methods(goal: tuple, market: tuple, assume: tuple) -> pd.DataFrame:
+def compare_methods(
+    goal: tuple, market: tuple, assume: tuple, safety: int, chance: int
+) -> pd.DataFrame:
     """Every method with the same goal, judged on the same 1,000 imagined years."""
     truth, costs = Market(*market), Assumptions(*assume)
     rows = set_prices(priced, costs)
     found = {
         "No change": Plan(np.zeros(len(rows)), np.zeros(len(rows), bool)),
-        **{m: Plan(*best_plan_for(m, goal, market, assume)) for m in METHODS},
+        **{
+            m: Plan(*best_plan_for(m, goal, market, assume, safety, chance))
+            for m in METHODS
+        },
     }
     luck = simulate(rows, found, models, truth, costs, years=1000, doubt=Doubt())
+    other = other_value(rows, *client_tables(), costs) * rows["exposure"].to_numpy()
     table = []
     for name, each in found.items():
         expected = outcome(rows, each, truth, costs)
+        stay = np.where(each.removed, 0.0, truth.accepted(each.change))
         table.append(
             {
                 "method": name,
@@ -230,9 +295,35 @@ def compare_methods(goal: tuple, market: tuple, assume: tuple) -> pd.DataFrame:
                 "bad": bad_year_average(luck[name].to_numpy()) / MILLION,
                 "chance": 100 * (luck[name] > 0).mean(),
                 "kept": 100 * expected["customers_kept"],
+                "lifetime": Settings().years
+                * (expected["profit"] + (stay * other).sum())
+                / MILLION,
             }
         )
     return pd.DataFrame(table)
+
+
+@st.cache_data(ttl=3600, max_entries=30)
+def frontier(goal: tuple, market: tuple, assume: tuple) -> pd.DataFrame:
+    """The best average year for each level of safety, in the years used to plan."""
+    wanted = Goal(*goal)
+    choices = imagined_choices(
+        set_prices(priced, Assumptions(*assume)),
+        astuple(replace(wanted, keep=0.0)),
+        market,
+        assume,
+    )
+    points = []
+    for safety in range(0, 101, 10):
+        years = choices.profit @ balanced_mix(choices, wanted.keep, safety / 100)
+        points.append(
+            {
+                "safety": safety,
+                "bad": bad_year_average(years) / MILLION,
+                "average": years.mean() / MILLION,
+            }
+        )
+    return pd.DataFrame(points)
 
 
 def million(x: float) -> str:
@@ -297,19 +388,44 @@ with st.sidebar:
         persist_state="page",
     )
 
+# --- How should the computer choose? ---
+method, safety, chance = PROFIT, 50, 90
+if not manual:
+    method = st.selectbox(
+        "Which optimisation method?",
+        list(METHODS),
+        key="method",
+        persist_state="page",
+        help="Step 6 compares them all.",
+    )
+    st.caption(
+        METHODS[method]
+        + (" It may stop insuring some clients." if method in MAY_LET_GO else "")
+    )
+    if method == BALANCE:
+        safety = st.slider(
+            "How much should safety matter?",
+            0,
+            100,
+            50,
+            step=10,
+            key="safety",
+            persist_state="page",
+        )
+    if method == CHANCE:
+        chance = st.slider(
+            "Smallest chance of a profit (%)",
+            50,
+            99,
+            90,
+            key="chance",
+            persist_state="page",
+        )
+
 # --- What do you want? ---
 with st.form("goal") if not manual else st.container(border=True):
     if not manual:
         st.subheader("What do you want?")
-        method = st.segmented_control(
-            "How should the computer choose?",
-            list(METHODS),
-            default=PROFIT,
-            required=True,
-            key="method",
-            persist_state="page",
-            help="\n\n".join(f"**{name}:** {text}" for name, text in METHODS.items()),
-        )
         left, right = st.columns(2, gap="large")
         with left:
             keep = st.slider(
@@ -367,7 +483,9 @@ market = Market(
 cars = set_prices(priced, assume)
 
 headline = st.container()  # filled in below, once the plan is known
-plan_tab, why, money, risk, action = st.tabs(TABS, key="view", on_change="rerun")
+plan_tab, why, money, risk, action, versus = st.tabs(
+    TABS, key="view", on_change="rerun"
+)
 
 # --- Why these customers ---
 if why.open:
@@ -872,13 +990,17 @@ else:
     car_names = cluster_names(cars, ["Region"])
 
     def planner(rows: pd.DataFrame) -> Plan:
-        return make_best_plan(rows, method, goal, market, assume)
+        return make_best_plan(rows, method, goal, market, assume, safety, chance)
 
 
 plan = (
     planner(cars)
     if manual
-    else Plan(*best_plan_for(method, astuple(goal), astuple(market), astuple(assume)))
+    else Plan(
+        *best_plan_for(
+            method, astuple(goal), astuple(market), astuple(assume), safety, chance
+        )
+    )
 )
 plans = standard_plans(cars)
 result_of = partial(outcome, cars, market=market, assume=assume)
@@ -903,7 +1025,6 @@ with headline:
             if who.any()
         ]
         st.subheader("The best plan for your goal")
-        st.caption(f"{method}: {METHODS[method]}")
         st.markdown(
             f"{' and '.join(steps).capitalize()}, and leave the rest alone."
             if steps
@@ -1035,14 +1156,6 @@ if not manual and plan_tab.open:
             height=40 + 28 * len(increases),
             key="split_chart",
             alt=f"Average increase by {split.lower()}, highest for {increases.index[0]}",
-        )
-
-        st.subheader("How do the methods compare?")
-        methods_box = st.empty()
-        st.caption(
-            "Same goal, same 1,000 imagined years. The bad-year average is the average of the "
-            "worst 50 of them, also called the expected shortfall (CVaR). The estimates of "
-            "how wrong we could be are assumptions: see step 4."
         )
 
         if method == PROFIT:
@@ -1600,21 +1713,111 @@ if not manual and method == PROFIT and goal.good and touched:
         title="Is the extra risk worth it?",
         icon=":material/balance:",
     )
-if not manual and plan_tab.open:
-    methods = compare_methods(astuple(goal), astuple(market), astuple(assume))
-    number = st.column_config.NumberColumn
-    methods_box.dataframe(
-        methods.assign(
-            method=[f"{m} (yours)" if m == method else m for m in methods["method"]]
-        ),
-        hide_index=True,
-        column_config={
-            "method": "Method",
-            "expected": number("Expected profit (TT$ m)", format="%.1f"),
-            "average": number("1,000-year average (TT$ m)", format="%.1f"),
-            "bad": number("Bad-year average (TT$ m)", format="%.1f"),
-            "chance": number("Chance of a profit (%)", format="%.0f"),
-            "kept": number("Customers kept (%)", format="%.1f"),
-        },
-        alt="Each method's profit, its average in good and bad years, and customers kept",
-    )
+if method == CHANCE and not manual:
+    reached = 100 * (years["Your plan"] > 0).mean()
+    if reached < chance:
+        compared.warning(
+            f"You asked for a profit in at least {chance} of every 100 years. The best plan "
+            f"we found makes one in **{reached:.1f}**. Try keeping fewer customers.",
+            title="No plan is that safe",
+            icon=":material/warning:",
+        )
+
+# --- Compare the methods ---
+if versus.open and manual:
+    with versus:
+        st.info('Choose "The computer" at the top of the page to compare the methods.')
+elif versus.open:
+    with versus:
+        request = astuple(goal), astuple(market), astuple(assume)
+        st.subheader("How do the methods compare?")
+        methods = compare_methods(*request, safety, chance)
+        number = st.column_config.NumberColumn
+        st.dataframe(
+            methods.assign(
+                method=[f"{m} ← yours" if m == method else m for m in methods["method"]]
+            ),
+            hide_index=True,
+            column_config={
+                "method": "Method",
+                "expected": number("Expected", format="%.1f"),
+                "average": number("1,000-year average", format="%.1f"),
+                "bad": number("Bad-year average", format="%.1f"),
+                "chance": number("Chance of a profit (%)", format="%.0f"),
+                "kept": number("Customers kept (%)", format="%.1f"),
+                "lifetime": number("Lifetime value", format="%.0f"),
+            },
+            alt="Each method's profit, its average in good and bad years, customers kept and "
+            "lifetime value",
+        )
+        st.caption(
+            "TT\\$ million, with the same goal and the same 1,000 imagined years. The bad-year "
+            "average is the average of the worst 50 of them (CVaR). Lifetime value counts all "
+            f"policies for {Settings().years:.1f} years, and assumes a client who leaves takes "
+            "every policy with them."
+        )
+        yours = methods.set_index("method").loc[method]
+        same = methods[
+            (methods["method"] != method)
+            & ((methods["average"] - yours["average"]).abs() < 0.5)
+            & ((methods["bad"] - yours["bad"]).abs() < 0.5)
+        ]["method"]
+        if len(same):
+            st.info(
+                "Nearly the same result as yours: "
+                + "; ".join(same)
+                + ". Most of the loss comes from one small group, so several methods end up "
+                "treating it the same way.",
+                title="Different methods, same answer",
+                icon=":material/join_inner:",
+            )
+
+        st.subheader("Tail risk: what do the worst years look like?")
+        for side, (title, name) in zip(
+            st.columns(2),
+            (("If nothing changes", "Do nothing"), ("With your plan", "Your plan")),
+            strict=True,
+        ):
+            bad = bad_year_average(years[name].to_numpy())
+            with side:
+                st.markdown(
+                    f"**{title}: the worst 50 years average "
+                    f"{profit_or_loss(bad * MILLION)}**"
+                )
+                st.echarts_chart(
+                    tail_bars(years, name),
+                    height=320,
+                    key=f"tail_{name}",
+                    alt=f"{title}, the worst 50 of 1,000 years average {bad:.1f} million",
+                )
+        st.caption(
+            "Each bar counts years. Red bars are the worst 50 of the 1,000 years: the tail. "
+            "Tail risk management tries to move the red bars to the right."
+        )
+
+        st.subheader("What does safety cost?")
+        line = frontier(*request)
+        safest, boldest = line.iloc[-1], line.iloc[0]
+        st.echarts_chart(
+            frontier_curve(line, safety if method == BALANCE else None),
+            height=340,
+            key="frontier",
+            alt=f"The efficient frontier, from an average year of {boldest['average']:.1f} "
+            f"million to a safest plan with an average of {safest['average']:.1f} million",
+        )
+        cost = boldest["average"] - safest["average"]
+        gain = safest["bad"] - boldest["bad"]
+        st.markdown(
+            f"Going from the boldest plan to the safest costs **{million(cost * MILLION)}** in "
+            f"an average year, and makes the worst years **{million(gain * MILLION)}** better."
+            + (
+                " That is almost no trade-off: with your limits, the safe plan is also a "
+                "profitable one."
+                if cost < 0.5
+                else ""
+            )
+        )
+        st.caption(
+            "Measured on the 600 years used to build these plans. The table above uses 1,000 "
+            "new years, so its figures differ a little."
+        )

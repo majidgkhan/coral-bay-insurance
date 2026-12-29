@@ -249,6 +249,32 @@ def test_scores(
 test_scores.__test__ = False  # not a pytest test
 
 
+def score_book(
+    cars: pd.DataFrame, owners, holdings, lines, assume: Assumptions
+) -> tuple[pd.Series, pd.DataFrame]:
+    """The owner of each car, and the scorecard of those owners for a full year."""
+    size = cars["exposure"].to_numpy()
+    yearly = cars.assign(
+        premium=cars["premium"] / size, expected=cars["expected"] / size
+    ).merge(owners.drop_duplicates("policy_id"), on="policy_id", how="left")
+    yearly["customer_id"] = yearly["customer_id"].fillna(yearly["policy_id"])
+    nothing = pd.DataFrame({"own_factor": pd.Series(dtype=float)})
+    clients = score_clients(yearly, nothing, holdings, lines, Settings(), assume)
+    return yearly["customer_id"], clients
+
+
+def other_value(cars, owners, holdings, lines, assume: Assumptions) -> np.ndarray:
+    """What each car's owner earns us in a year besides motor, shared over their cars.
+
+    That is the profit on their other policies, and the chance of selling them more.
+    """
+    owner, clients = score_book(cars, owners, holdings, lines, assume)
+    years = Settings().years
+    whole = clients["lifetime_value"] / years - clients["yearly_profit"]
+    whole += clients["cross_sell"] / years
+    return owner.map(whole / owner.value_counts()).to_numpy()
+
+
 def remove_lowest_scores(
     cars: pd.DataFrame,
     owners: pd.DataFrame,
@@ -262,17 +288,12 @@ def remove_lowest_scores(
     Only clients expected to lose us money over their lifetime are removed.
     """
     size = cars["exposure"].to_numpy()
-    yearly = cars.assign(
-        premium=cars["premium"] / size, expected=cars["expected"] / size
-    ).merge(owners.drop_duplicates("policy_id"), on="policy_id", how="left")
-    yearly["customer_id"] = yearly["customer_id"].fillna(yearly["policy_id"])
-    nothing = pd.DataFrame({"own_factor": pd.Series(dtype=float)})
-    clients = score_clients(yearly, nothing, holdings, lines, Settings(), assume)
+    owner, clients = score_book(cars, owners, holdings, lines, assume)
     bad = clients[clients["lifetime_value"] + clients["cross_sell"] < 0]
-    share = pd.Series(size).groupby(yearly["customer_id"].to_numpy()).sum()
+    share = pd.Series(size).groupby(owner.to_numpy()).sum()
     share = share.reindex(bad.index[::-1]) / size.sum()  # the lowest score first
     out = share.index[share.cumsum() <= 1 - keep + 1e-9]
-    removed = yearly["customer_id"].isin(out).to_numpy()
+    removed = owner.isin(out).to_numpy()
     return Plan(np.zeros(len(cars)), removed)
 
 
