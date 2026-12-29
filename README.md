@@ -82,6 +82,19 @@ Map: © OpenStreetMap contributors, through geoBoundaries ([source and licence](
 
 There is also a [one-page summary for managers](docs/manager_summary.md).
 
+## Plan a trial
+
+Nobody knows how many good customers would leave if prices went up, because prices have never been
+raised. The **Plan a trial** page designs a fair test: three similar groups, chosen at random, whose
+prices stay the same or go up by 5% or 10%. It works out how many customers are needed, how long it
+takes, what it could cost and which result would change the decision.
+
+- With 1,703 customers in each group, it would notice renewals falling by 4 in 100 about 8 times in 10.
+- Extra claims matter more than customers leaving, and one year is too short to measure a small rise
+  in claims. The page says so.
+
+See the [one-page trial plan](docs/trial_plan.md).
+
 ## Policy assistant
 
 Ask what a motor, home or commercial property policy covers, in plain English. An AI answers using
@@ -129,7 +142,7 @@ The policies in `docs/policies` are made up.
 | `src/coral_bay/warehouse` | Builds a DuckDB warehouse (bronze, silver, gold) and runs quality checks |
 | `src/coral_bay/risk` | Claim frequency, LightGBM, severity and pure premium models; repricing scenarios and simulation; model health check |
 | `src/coral_bay/ai` | Turns a plain-English question into SQL, with guardrails; answers questions about policies |
-| `streamlit_app.py`, `pages` | The app: executive overview, Ask the data, Model results, Price calculator, Portfolio optimiser, Policy assistant, Model health |
+| `streamlit_app.py`, `pages` | The app: executive overview, Ask the data, Model results, Price calculator, Portfolio optimiser, Policy assistant, Model health, Plan a trial |
 | `docs/data_model.md` | The tables and how they connect |
 
 **Ask the data** lets an AI write SQL, so every query is checked first. It must be a single

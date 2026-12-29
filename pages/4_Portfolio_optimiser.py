@@ -830,7 +830,11 @@ with headline:
             all_leave["profit"] / MILLION,
             "Everyone who is offered an increase leaves, and no new customers join.",
         ),
-        ("Customers kept (%)", 100 * result["customers_kept"], None),
+        (
+            "Customers kept (%)",
+            100 * result["customers_kept"],
+            "Compared with no change. Some customers leave every year anyway.",
+        ),
     )
     for box, figure in zip(boxes, figures, strict=True):
         if figure:
