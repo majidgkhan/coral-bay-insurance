@@ -15,6 +15,7 @@ from coral_bay.app import queries
 from coral_bay.app.optimiser_charts import (
     frontier_curve,
     increase_bars,
+    method_bars,
     money_flow,
     price_bars,
     question_tree,
@@ -85,7 +86,7 @@ TABS = [
     "3. See the impact",
     "4. Test the risk",
     "5. Take action",
-    "6. Compare methods",
+    "6. Tail risk",
 ]
 REACTIONS = {"5 in 100": 0.95, "10 in 100": 0.90, "20 in 100": 0.80, "30 in 100": 0.70}
 LARGEST = {"10%": 0.10, "25%": 0.25, "50%": 0.50, "100%": 1.00, "Fair price": np.inf}
@@ -109,6 +110,7 @@ METHODS = {
     SCORE: "Does not renew the clients with the lowest scores. It ignores the two price "
     "limits. See the Client scores page.",
 }
+ONE, ALL = "One method in detail", "All methods side by side"
 MAY_LET_GO = (SAFEST, BALANCE, CHANCE, ROBUST)
 BIG_GAP = 0.2  # warn if this much of the expected gain is gone in the 1,000 years
 GOOD = {"No": 0.0, "Up to 5%": 0.05, "Up to 10%": 0.10}
@@ -283,6 +285,7 @@ def compare_methods(
     }
     luck = simulate(rows, found, models, truth, costs, years=1000, doubt=Doubt())
     other = other_value(rows, *client_tables(), costs) * rows["exposure"].to_numpy()
+    weights = rows["exposure"].to_numpy()
     table = []
     for name, each in found.items():
         expected = outcome(rows, each, truth, costs)
@@ -295,6 +298,8 @@ def compare_methods(
                 "bad": bad_year_average(luck[name].to_numpy()) / MILLION,
                 "chance": 100 * (luck[name] > 0).mean(),
                 "kept": 100 * expected["customers_kept"],
+                "raised": 100 * weights[each.change > 0].sum() / weights.sum(),
+                "stopped": 100 * weights[each.removed].sum() / weights.sum(),
                 "lifetime": Settings().years
                 * (expected["profit"] + (stay * other).sum())
                 / MILLION,
@@ -390,13 +395,25 @@ with st.sidebar:
 
 # --- How should the computer choose? ---
 method, safety, chance = PROFIT, 50, 90
+side_by_side = False
 if not manual:
+    side_by_side = (
+        st.segmented_control(
+            "What do you want to see?",
+            [ONE, ALL],
+            default=ONE,
+            required=True,
+            key="show",
+            persist_state="page",
+        )
+        == ALL
+    )
+if not manual and not side_by_side:
     method = st.selectbox(
         "Which optimisation method?",
         list(METHODS),
         key="method",
         persist_state="page",
-        help="Step 6 compares them all.",
     )
     st.caption(
         METHODS[method]
@@ -467,7 +484,9 @@ with st.form("goal") if not manual else st.container(border=True):
         )
     if not manual:
         st.form_submit_button(
-            "Find the best plan", type="primary", icon=":material/search:"
+            "Compare the methods" if side_by_side else "Find the best plan",
+            type="primary",
+            icon=":material/search:",
         )
 
 accept = REACTIONS[reaction]
@@ -482,10 +501,67 @@ market = Market(
 )
 cars = set_prices(priced, assume)
 
+# --- All methods side by side ---
+if side_by_side:
+    goal = Goal(keep / 100, LARGEST[largest], GOOD[good])
+    st.subheader("All methods, same goal")
+    methods = compare_methods(
+        astuple(goal), astuple(market), astuple(assume), safety, chance
+    )
+    st.markdown("**Yearly profit (TT\\$ million)**")
+    st.echarts_chart(
+        method_bars(methods),
+        height=70 + 52 * len(methods),
+        key="side_by_side",
+        alt="Average year and average of the worst 50 years: "
+        + "; ".join(
+            f"{r.method} {r.average:.1f} and {r.bad:.1f}" for r in methods.itertuples()
+        ),
+    )
+    st.markdown("**What does each method do, and what do we get?**")
+    number = st.column_config.NumberColumn
+    st.dataframe(
+        methods[
+            [
+                "method",
+                "raised",
+                "stopped",
+                "kept",
+                "average",
+                "bad",
+                "chance",
+                "lifetime",
+            ]
+        ].assign(method=methods["method"].str.split(" \\(").str[0]),
+        hide_index=True,
+        column_config={
+            "method": "Method",
+            "raised": number("Price raised (%)", format="%.0f"),
+            "stopped": number("Not renewed (%)", format="%.0f"),
+            "kept": number("Customers kept (%)", format="%.0f"),
+            "average": number("Average year", format="%.1f"),
+            "bad": number("Worst 50 years", format="%.1f"),
+            "chance": number("Chance of profit (%)", format="%.0f"),
+            "lifetime": number("Lifetime value", format="%.0f"),
+        },
+        alt="For each method: cars with a higher price, cars not renewed, customers kept, "
+        "and profit in average and bad years",
+    )
+    st.caption(
+        "Profit and lifetime value are in TT\\$ million. Every method is judged on the same 1,000 "
+        "imagined years, which allow for our guesses being wrong. Worst 50 years: their average "
+        "(CVaR). Balance gives safety a weight of 50 in 100, and the chance limit is 90%. Lifetime "
+        f"value counts all policies for {Settings().years:.1f} years, and assumes a client who "
+        "leaves takes every policy with them."
+    )
+    with st.expander("What is each method?", icon=":material/info:"):
+        st.markdown(
+            "\n".join(f"- **{name}:** {text}" for name, text in METHODS.items())
+        )
+    st.stop()
+
 headline = st.container()  # filled in below, once the plan is known
-plan_tab, why, money, risk, action, versus = st.tabs(
-    TABS, key="view", on_change="rerun"
-)
+plan_tab, why, money, risk, action, tail = st.tabs(TABS, key="view", on_change="rerun")
 
 # --- Why these customers ---
 if why.open:
@@ -1723,55 +1799,13 @@ if method == CHANCE and not manual:
             icon=":material/warning:",
         )
 
-# --- Compare the methods ---
-if versus.open and manual:
-    with versus:
-        st.info('Choose "The computer" at the top of the page to compare the methods.')
-elif versus.open:
-    with versus:
+# --- Tail risk ---
+if tail.open and manual:
+    with tail:
+        st.info('Choose "The computer" at the top of the page to see the tail risk.')
+elif tail.open:
+    with tail:
         request = astuple(goal), astuple(market), astuple(assume)
-        st.subheader("How do the methods compare?")
-        methods = compare_methods(*request, safety, chance)
-        number = st.column_config.NumberColumn
-        st.dataframe(
-            methods.assign(
-                method=[f"{m} ← yours" if m == method else m for m in methods["method"]]
-            ),
-            hide_index=True,
-            column_config={
-                "method": "Method",
-                "expected": number("Expected", format="%.1f"),
-                "average": number("1,000-year average", format="%.1f"),
-                "bad": number("Bad-year average", format="%.1f"),
-                "chance": number("Chance of a profit (%)", format="%.0f"),
-                "kept": number("Customers kept (%)", format="%.1f"),
-                "lifetime": number("Lifetime value", format="%.0f"),
-            },
-            alt="Each method's profit, its average in good and bad years, customers kept and "
-            "lifetime value",
-        )
-        st.caption(
-            "TT\\$ million, with the same goal and the same 1,000 imagined years. The bad-year "
-            "average is the average of the worst 50 of them (CVaR). Lifetime value counts all "
-            f"policies for {Settings().years:.1f} years, and assumes a client who leaves takes "
-            "every policy with them."
-        )
-        yours = methods.set_index("method").loc[method]
-        same = methods[
-            (methods["method"] != method)
-            & ((methods["average"] - yours["average"]).abs() < 0.5)
-            & ((methods["bad"] - yours["bad"]).abs() < 0.5)
-        ]["method"]
-        if len(same):
-            st.info(
-                "Nearly the same result as yours: "
-                + "; ".join(same)
-                + ". Most of the loss comes from one small group, so several methods end up "
-                "treating it the same way.",
-                title="Different methods, same answer",
-                icon=":material/join_inner:",
-            )
-
         st.subheader("Tail risk: what do the worst years look like?")
         for side, (title, name) in zip(
             st.columns(2),
@@ -1818,6 +1852,6 @@ elif versus.open:
             )
         )
         st.caption(
-            "Measured on the 600 years used to build these plans. The table above uses 1,000 "
-            "new years, so its figures differ a little."
+            "Measured on the 600 years used to build these plans. The charts above use 1,000 "
+            "new years, so their figures differ a little."
         )

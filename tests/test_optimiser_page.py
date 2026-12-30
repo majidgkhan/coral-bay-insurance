@@ -323,17 +323,32 @@ def test_lifetime_value_only_changes_prices(best):
     assert "Do not renew" not in set(best.dataframe[-1].value["action"])
 
 
-def test_every_method_is_compared_on_the_same_years(best):
+def test_all_methods_are_shown_side_by_side(best):
+    options = best.selectbox(key="method").options
+    average = number(best.metric[2])
+    best.segmented_control(key="show").set_value("All methods side by side")
+    best.run(timeout=60)
+    assert not best.exception
+    table = best.dataframe[0].value.set_index("method")
+    assert len(table) == 1 + len(options)
+    # the same plan on the same years as the page for one method
+    assert table.loc["Most profit", "average"] == pytest.approx(average, abs=0.051)
+    assert table.loc["No change", ["raised", "stopped"]].tolist() == [0, 0]
+    assert table.loc["Most profit", "stopped"] == 0
+    assert (table["kept"] >= 97 - 0.05).all()
+    best.segmented_control(key="show").set_value("One method in detail")
+    best.run(timeout=60)
+    assert number(best.metric[2]) == average
+
+
+def test_full_weight_on_safety_is_the_tail_risk_method(best):
+    pick(best, "Safest")
+    safest = [m.value for m in best.metric]
     pick(best, "Balance")
     best.slider(key="safety").set_value(100).run(timeout=60)
-    open_tab(best, "6. Compare methods")
-    table = next(d.value for d in best.dataframe if "bad" in d.value)
-    assert len(table) == 1 + len(best.selectbox(key="method").options)
-    yours = table[table["method"].str.contains("yours")]
-    assert yours["average"].item() == pytest.approx(number(best.metric[2]), abs=0.051)
-    # all the weight on safety is the tail risk method
-    safest = table[table["method"].str.startswith("Safest")]
-    assert yours["bad"].item() == pytest.approx(safest["bad"].item())
+    assert [m.value for m in best.metric] == safest
+    open_tab(best, "6. Tail risk")
+    assert "What does safety cost?" in [s.value for s in best.subheader]
 
 
 def test_it_says_so_when_no_plan_is_safe_enough(best):

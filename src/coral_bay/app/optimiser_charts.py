@@ -469,3 +469,40 @@ def frontier_curve(line: pd.DataFrame, safety: int | None) -> dict:
             }
         ],
     }
+
+
+def method_bars(methods: pd.DataFrame) -> dict:
+    """Two bars for each method: the average year, and the average of the worst years."""
+    data = pd.DataFrame(
+        {
+            "method": methods["method"].str.replace(" (", "\n(", regex=False),
+            "average": methods["average"].round(1),
+            "bad": methods["bad"].round(1),
+        }
+    )
+    return {
+        "legend": {"top": 0},
+        "tooltip": {"trigger": "axis", "valueFormatter": "%.1f"},
+        "grid": {"left": 8, "right": 40, "top": 40, "bottom": 8},
+        "dataset": {"source": data},
+        "xAxis": {"type": "value"},
+        "yAxis": {
+            "type": "category",
+            "inverse": True,
+            "axisLine": {"onZero": False},
+            "axisTick": {"show": False},
+        },
+        "series": [
+            {
+                "type": "bar",
+                "name": name,
+                "encode": {"x": column, "y": "method"},
+                "itemStyle": {"color": colour},
+                "label": {"show": True, "position": side},
+            }
+            for name, column, colour, side in (
+                ("Average year", "average", GAIN, "right"),
+                ("Average of the worst 50 years", "bad", LOSS, "left"),
+            )
+        ],
+    }
