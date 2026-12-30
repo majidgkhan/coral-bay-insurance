@@ -198,6 +198,9 @@ ignores: `GROQ_API_KEY`, `GEMINI_API_KEY`, `OPENROUTER_API_KEY` or `GITHUB_MODEL
 Groq is the default. To use another, also set `LLM_PROVIDER` to `gemini`, `openrouter` or
 `github`.
 
+If there is no data yet, the app makes it on the first visit, in about a minute. That is how it runs on a
+web host such as Streamlit Community Cloud. Without an AI key, every page works except the AI answers.
+
 To see the model results in the terminal, or run the tests:
 
 ```bash

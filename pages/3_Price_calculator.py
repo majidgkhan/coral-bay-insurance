@@ -2,7 +2,7 @@
 
 import streamlit as st
 
-from coral_bay.app import queries
+from coral_bay.app.start import need_data
 from coral_bay.risk.frequency import RISK_AGE, RISK_VALUE, TEST_YEAR, add_bands
 from coral_bay.risk.severity import estimate, fit_models, load_claims, load_vehicles
 
@@ -13,11 +13,7 @@ st.caption(
     "This is an estimate of claims cost, not a quote. All data is synthetic."
 )
 
-if not queries.warehouse_path().exists():
-    st.error(
-        "No warehouse found. Run `uv run python -m coral_bay.warehouse.build` first."
-    )
-    st.stop()
+need_data()
 
 
 @st.cache_resource(ttl=3600, show_spinner="Training the models...")

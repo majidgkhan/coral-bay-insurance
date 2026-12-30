@@ -7,7 +7,8 @@ import streamlit as st
 from coral_bay.ai.ask import ask
 from coral_bay.ai.charts import chart_data, choose_chart
 from coral_bay.ai.guardrails import GuardrailError
-from coral_bay.app import queries
+from coral_bay.ai.llm import available_providers
+from coral_bay.app.start import need_data
 
 st.set_page_config(page_title="Ask the data", layout="wide")
 st.title("Ask the data")
@@ -16,8 +17,15 @@ st.caption(
     "runs on the gold layer, read-only. Customer IDs are masked. All data is synthetic."
 )
 
-if not queries.warehouse_path().exists():
-    st.error("No warehouse found. Run `uv run python -m coral_bay.warehouse.build` first.")
+need_data()
+
+if not available_providers():
+    st.info(
+        "Answers come from an AI service, and this copy of the app is not connected to one. "
+        "Every other page works.",
+        title="The AI is switched off here",
+        icon=":material/power_off:",
+    )
     st.stop()
 
 EXAMPLES = [

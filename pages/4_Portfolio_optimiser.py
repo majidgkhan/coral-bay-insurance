@@ -11,7 +11,6 @@ import numpy as np
 import pandas as pd
 import streamlit as st
 
-from coral_bay.app import queries
 from coral_bay.app.optimiser_charts import (
     frontier_curve,
     increase_bars,
@@ -25,6 +24,7 @@ from coral_bay.app.optimiser_charts import (
     trade_off_curve,
     year_bars,
 )
+from coral_bay.app.start import need_data
 from coral_bay.risk import statement
 from coral_bay.risk.customers import (
     Settings,
@@ -122,11 +122,7 @@ st.caption(
     "synthetic."
 )
 
-if not queries.warehouse_path().exists():
-    st.error(
-        "No warehouse found. Run `uv run python -m coral_bay.warehouse.build` first."
-    )
-    st.stop()
+need_data()
 
 
 @st.cache_resource(ttl=3600, show_spinner="Training the models...")

@@ -2,6 +2,7 @@
 
 import streamlit as st
 
+from coral_bay.ai.llm import available_providers
 from coral_bay.ai.policies import (
     MAX_QUESTION,
     answer,
@@ -75,6 +76,15 @@ st.caption(
 )
 
 if question.strip():
+    if not available_providers():
+        st.info(
+            "This copy of the app is not connected to an AI service. These clauses are the "
+            "closest matches to your words.",
+            title="The AI is switched off here",
+            icon=":material/power_off:",
+        )
+        show(search(question, policy)[:3])
+        st.stop()
     try:
         found = cached_answer(question.strip(), policy)
     except Exception as error:  # the AI service is down, busy or has no key

@@ -6,16 +6,13 @@ Run with:  uv run streamlit run streamlit_app.py
 import streamlit as st
 
 from coral_bay.app import queries
+from coral_bay.app.start import need_data
 
 st.set_page_config(page_title="Coral Bay executive overview", layout="wide")
 st.title("Coral Bay Insurance: executive overview")
 st.caption("Fictional insurer. All data is synthetic.")
 
-if not queries.warehouse_path().exists():
-    st.error(
-        "No warehouse found. Run `uv run python -m coral_bay.warehouse.build` first."
-    )
-    st.stop()
+need_data()
 
 
 # Cache results for 10 minutes so the page stays fast without holding a connection open

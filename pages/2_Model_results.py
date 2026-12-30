@@ -2,7 +2,7 @@
 
 import streamlit as st
 
-from coral_bay.app import queries
+from coral_bay.app.start import need_data
 from coral_bay.risk.boosting import (
     compare_models,
     lift_table,
@@ -31,11 +31,7 @@ st.caption(
     "All data is synthetic."
 )
 
-if not queries.warehouse_path().exists():
-    st.error(
-        "No warehouse found. Run `uv run python -m coral_bay.warehouse.build` first."
-    )
-    st.stop()
+need_data()
 
 
 @st.cache_data(ttl=3600, show_spinner="Training the models (about 15 seconds)...")
